@@ -1,0 +1,1217 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>列強祭ログ</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101722;color:#e9edf5;font:14px system-ui,sans-serif}
+main{max-width:680px;margin:auto;padding:10px 10px 100px}
+header{position:sticky;top:0;background:#101722;z-index:3;padding:8px 0;border-bottom:1px solid #334155}
+h1{font-size:20px;margin:0 0 8px}
+h2{font-size:16px;margin:12px 0 8px}
+button,input,select,textarea{font:inherit;color:inherit;background:#253448;border:1px solid #42536a;border-radius:8px;padding:9px;min-height:38px}
+button{cursor:pointer;touch-action:manipulation}
+button:disabled{opacity:.35}
+.primary{background:#176b61}
+.danger{background:#66333b}
+.active{background:#37617a}
+input,textarea,select{max-width:100%;min-width:0}
+textarea{width:100%}
+.row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.card{background:#1a2636;border:1px solid #34465b;border-radius:12px;padding:10px;margin:6px 0}
+.reserve{background:#18202c}
+.name{font-weight:bold;font-size:15px}
+.muted{color:#a7b6c9;font-size:12px}
+.stats{display:flex;gap:12px;align-items:center;margin:7px 0}
+.sp{color:#73d9ff;font-weight:bold;font-size:21px}
+.gauge{flex:1;height:10px;border-radius:9px;background:#384558;overflow:hidden}
+.fill{height:100%;background:#efbd62}
+.ready{color:#ffcf70;font-weight:bold}
+.actions{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
+.actions button{padding:6px 2px;font-size:12px}
+.small{font-size:12px;padding:5px 8px;min-height:32px}
+.tabs{display:flex;gap:5px;margin-top:7px}
+.tabs button{flex:1;padding:8px 2px}
+details summary{cursor:pointer;padding:10px 0}
+.log{padding:8px 0;border-bottom:1px solid #334155;display:flex;align-items:center;gap:5px}
+.log span{flex:1;overflow-wrap:anywhere}
+.badge{font-size:11px;background:#33455b;border-radius:5px;padding:3px 5px}
+.bottom{position:fixed;bottom:0;left:0;right:0;background:#101722;border-top:1px solid #34465b;padding:8px;padding-bottom:calc(8px + env(safe-area-inset-bottom));display:flex;justify-content:center;gap:6px;z-index:4}
+.bottom button{max-width:220px;flex:1}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+label{display:block;color:#b9c8d9;font-size:12px}
+label input,label select{display:block;width:100%;margin:3px 0 8px}
+dialog{background:#1a2636;color:#e9edf5;border:1px solid #52657d;border-radius:12px;width:94%;max-width:500px;max-height:85vh;overflow:auto}
+dialog::backdrop{background:#0009}
+table{width:100%;border-collapse:collapse;font-size:12px}
+td,th{padding:7px;border-bottom:1px solid #42536a;text-align:left}
+.notice{color:#f1c77e;font-size:12px}
+#error{color:#ff9999;white-space:pre-wrap;padding:10px}
+</style>
+</head>
+<body>
+
+<main>
+<header>
+<h1>列強祭ログ <span class="muted">Ver.1.1</span></h1>
+<div id="top"></div>
+<div class="tabs" id="tabs"></div>
+</header>
+<div id="error"></div>
+<section id="view">読み込み中...</section>
+</main>
+
+<div class="bottom" id="bottom"></div>
+<dialog id="modal"></dialog>
+
+<script>
+
+window.onerror=function(message,source,line,column){
+ document.getElementById("error").textContent=
+ "エラー："+message+"\n行番号："+line;
+};
+
+const $=s=>document.querySelector(s);
+const clone=x=>JSON.parse(JSON.stringify(x));
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const cap=(n,min,max)=>Math.max(min,Math.min(max,n));
+
+function esc(x){
+ return String(x==null?"":x).replace(/[&<>"']/g,c=>({
+ "&":"&amp;",
+ "<":"&lt;",
+ ">":"&gt;",
+ '"':"&quot;",
+ "'":"&#39;"
+ })[c]);
+}
+
+const defaults=[
+ ["バーディガーディ",4,"攻撃",6,"会心バフ",3,3],
+ ["ギレーヌ",7,"攻撃",null,"",0,2],
+ ["制服エリナリーゼ",4,"マーカー付与",null,"",0,0],
+ ["冒険者エリナリーゼ",4,"マーカー付与",null,"",0,1],
+ ["シルフィエット",4,"単体回復",null,"",0,1]
+].map((a,i)=>({
+ id:"c"+i,
+ name:a[0],
+ goal:a[6],
+ skills:[
+ {name:"スキル1",cost:a[1],effect:a[2],duration:0,target:"enemy"},
+ {name:"スキル2",cost:a[3],effect:a[4],duration:a[5],target:"self"}
+ ]
+}));
+
+const KEY="rekkyo-log-v1";
+
+let db;
+
+try{
+ db=JSON.parse(localStorage.getItem(KEY));
+}catch(e){}
+
+if(!db||!db.roster||!db.settings){
+ db={
+ roster:clone(defaults),
+ team:defaults.map(c=>c.id),
+ saved:[],
+ settings:{
+ initial:2,
+ roundSP:2,
+ normal:20,
+ hit:3,
+ skill:[30,34,38,42,46,50,54],
+ reserveSP:true,
+ firstSP:true
+ },
+ battle:null
+ };
+}
+
+let tab="battle";
+let redo=[];
+
+function persist(){
+ try{
+ localStorage.setItem(KEY,JSON.stringify(db));
+ }catch(e){
+ $("#error").textContent="端末への保存に失敗しました。";
+ }
+}
+
+function newBattle(){
+ return{
+ id:uid(),
+ chars:clone(db.team.map(id=>db.roster.find(c=>c.id===id)).filter(Boolean)),
+ settings:clone(db.settings),
+ events:[],
+ score:"",
+ rank:"",
+ title:"",
+ enemy:"アーモンドアナコンダ"
+ };
+}
+
+if(!db.battle)db.battle=newBattle();
+
+function B(){return db.battle}
+
+function replay(b=B()){
+ let s={
+ round:1,
+ order:b.chars.map(c=>c.id),
+ chars:{},
+ effects:[],
+ rows:[]
+ };
+
+ let cfg=b.settings;
+
+ b.chars.forEach(c=>{
+ s.chars[c.id]={
+ sp:cfg.initial+(cfg.firstSP?cfg.roundSP:0),
+ g:0,
+ ults:0,
+ acted:false
+ };
+ });
+
+ b.events.forEach((e,i)=>{
+
+ let c=s.chars[e.id];
+ let char=b.chars.find(x=>x.id===e.id);
+ let name=char?char.name:"";
+ let label="";
+ let warn="";
+
+ switch(e.type){
+
+ case "next":
+ if(s.round>=10)break;
+ s.round++;
+ s.effects=s.effects.filter(x=>x.end>=s.round);
+ Object.keys(s.chars).forEach(id=>{
+ if(cfg.reserveSP||s.order.indexOf(id)<3){
+ s.chars[id].sp+=cfg.roundSP;
+ }
+ s.chars[id].acted=false;
+ });
+ label="ラウンド開始";
+ break;
+
+ case "swap":
+ let a=s.order.indexOf(e.id);
+ let d=s.order.indexOf(e.other);
+ if(a<0||d<0)break;
+ let temp=s.order[a];
+ s.order[a]=s.order[d];
+ s.order[d]=temp;
+ let other=b.chars.find(x=>x.id===e.other);
+ label=name+" ↔ "+(other?other.name:"");
+ break;
+
+ case "normal":
+ if(!c)break;
+ if(c.acted)warn="行動済み";
+ c.g+=cfg.normal;
+ c.acted=true;
+ label=name+" 通常攻撃";
+ break;
+
+ case "skill":
+ if(!c)break;
+ if(c.sp<e.cost)warn="SP不足";
+ if(c.acted)warn+=" 行動済み";
+ c.sp-=e.cost;
+ c.g+=e.gain;
+ c.acted=true;
+ label=name+" "+e.name+" SP"+e.cost;
+
+ if(e.duration>0&&e.effect){
+ s.effects.push({
+ name:e.effect,
+ target:e.target==="self"?e.id:e.target,
+ end:s.round+e.duration-1
+ });
+ }
+ break;
+
+ case "ult":
+ if(!c)break;
+ if(c.g<100)warn="ゲージ不足";
+ c.g=0;
+ c.ults++;
+ label=name+" 奥義";
+ break;
+
+ case "hit":
+ if(!c)break;
+ c.g+=cfg.hit*(e.count||1);
+ c.sp+=e.delta||0;
+ label=name+" 被弾";
+ if(e.delta)label+=" SP"+e.delta;
+ break;
+
+ case "sp":
+ if(!c)break;
+ c.sp+=e.delta;
+ label=name+" SP"+(e.delta>0?"+":"")+e.delta;
+ break;
+
+ case "set":
+ if(!c)break;
+ c.sp=e.sp;
+ c.g=e.g;
+ label=name+" 数値修正 SP"+e.sp+" / "+e.g+"%";
+ break;
+
+ case "effect":
+ s.effects.push({
+ name:e.name,
+ target:e.target,
+ end:s.round+e.duration-1
+ });
+ label="効果："+e.name+" "+e.duration+"R";
+ break;
+
+ case "clear":
+ s.effects=s.effects.filter(x=>!(x.name===e.name&&x.target===e.target));
+ label="解除："+e.name;
+ break;
+
+ case "note":
+ label=e.text;
+ break;
+ }
+
+ if(c){
+ c.sp=Math.max(0,c.sp);
+ c.g=cap(c.g,0,100);
+ }
+
+ s.rows.push({i:i,round:s.round,label:label,warn:warn});
+ });
+
+ return s;
+}
+
+function add(e){
+ B().events.push(e);
+ redo=[];
+ persist();
+ render();
+}
+
+function undo(){
+ if(B().events.length){
+ redo.push(B().events.pop());
+ persist();
+ render();
+ }
+}
+
+function redoEvent(){
+ if(redo.length){
+ B().events.push(redo.pop());
+ persist();
+ render();
+ }
+}
+
+function openModal(html){
+ $("#modal").innerHTML=html+
+ '<div class="row" style="margin-top:10px"><button onclick="closeModal()">閉じる</button></div>';
+ $("#modal").showModal();
+}
+
+function closeModal(){
+ $("#modal").close();
+}
+
+function val(id){return $("#"+id).value}
+function num(id){return Number(val(id))}
+
+function setTab(t){
+ tab=t;
+ render();
+}
+
+function act(id,type,k){
+ let c=B().chars.find(x=>x.id===id);
+
+ if(type==="skill"){
+ let a=c.skills[k];
+ if(a.cost===null)return;
+
+ add({
+ type:type,
+ id:id,
+ name:a.name,
+ cost:a.cost,
+ gain:B().settings.skill[a.cost-1]||0,
+ effect:a.effect,
+ duration:a.duration,
+ target:a.target
+ });
+
+ }else if(type==="hit"){
+
+ add({
+ type:"hit",
+ id:id,
+ count:1,
+ delta:k||0
+ });
+
+ }else{
+
+ add({type:type,id:id,delta:k});
+
+ }
+}
+
+function swap(id){
+ let s=replay();
+ let main=s.order.indexOf(id)<3;
+
+ openModal(
+ "<h2>交代先を選択</h2>"+
+ s.order.filter(x=>(s.order.indexOf(x)<3)!==main)
+ .map(x=>{
+ let c=B().chars.find(y=>y.id===x);
+ return `<button style="width:100%;margin:4px 0"
+ onclick="closeModal();add({type:'swap',id:'${id}',other:'${x}'})">
+ ${esc(c.name)}
+ </button>`;
+ }).join("")
+ );
+}
+
+function manual(id){
+ let c=replay().chars[id];
+
+ openModal(`
+ <h2>数値修正</h2>
+ <label>SP
+ <input id="msp" type="number" min="0" value="${c.sp}">
+ </label>
+ <label>奥義ゲージ
+ <input id="mg" type="number" min="0" max="100" value="${c.g}">
+ </label>
+ <button class="primary" onclick="saveManual('${id}')">反映</button>
+ `);
+}
+
+function saveManual(id){
+ let sp=Math.max(0,num("msp"));
+ let g=cap(num("mg"),0,100);
+ closeModal();
+ add({type:"set",id:id,sp:sp,g:g});
+}
+
+function effect(name="",target="enemy",duration=1){
+
+ let options=[
+ ["enemy","敵"],
+ ["all","味方全体"]
+ ].concat(B().chars.map(c=>[c.id,c.name]));
+
+ openModal(`
+ <h2>効果を記録</h2>
+ <label>効果名
+ <input id="ename" value="${esc(name)}">
+ </label>
+ <label>対象
+ <select id="etarget">
+ ${options.map(a=>`
+ <option value="${a[0]}" ${a[0]===target?"selected":""}>
+ ${esc(a[1])}
+ </option>`).join("")}
+ </select>
+ </label>
+ <label>持続ラウンド
+ <input id="edur" type="number" min="1" max="10" value="${duration}">
+ </label>
+ <button class="primary" onclick="saveEffect()">追加</button>
+ `);
+}
+
+function saveEffect(){
+ let name=val("ename").trim();
+ if(!name)return;
+
+ let e={
+ type:"effect",
+ name:name,
+ target:val("etarget"),
+ duration:cap(num("edur"),1,10)
+ };
+
+ closeModal();
+ add(e);
+}
+
+function clearEffect(i){
+ let e=replay().effects[i];
+ add({type:"clear",name:e.name,target:e.target});
+}
+
+function note(){
+ openModal(`
+ <h2>敵行動・メモ</h2>
+ <textarea id="nt" rows="4" placeholder="敵の行動を記録"></textarea>
+ <button onclick="saveNote()">記録</button>
+ `);
+}
+
+function saveNote(){
+ let text=val("nt").trim();
+ if(!text)return;
+ closeModal();
+ add({type:"note",text:text});
+}
+
+function editEvent(i){
+ openModal(`
+ <h2>履歴の修正</h2>
+ <textarea id="ej" rows="9">${esc(JSON.stringify(B().events[i],null,2))}</textarea>
+ <div class="row">
+ <button onclick="applyEdit(${i})">更新</button>
+ <button onclick="moveEvent(${i},-1)">前へ</button>
+ <button onclick="moveEvent(${i},1)">後へ</button>
+ <button class="danger" onclick="deleteEvent(${i})">削除</button>
+ </div>
+ `);
+}
+
+function applyEdit(i){
+ try{
+ let e=JSON.parse(val("ej"));
+ let types=["next","swap","normal","skill","ult","hit","sp","set","effect","clear","note"];
+ if(!types.includes(e.type))throw Error();
+ let test=clone(B());
+ test.events[i]=e;
+ let s=replay(test);
+
+ if(Object.values(s.chars).some(c=>!Number.isFinite(c.sp)||!Number.isFinite(c.g))){
+ throw Error();
+ }
+
+ B().events[i]=e;
+ redo=[];
+ closeModal();
+ persist();
+ render();
+
+ }catch(e){
+ alert("入力形式が不正です");
+ }
+}
+
+function moveEvent(i,d){
+ let j=i+d;
+ let a=B().events;
+ if(j<0||j>=a.length)return;
+
+ let t=a[i];
+ a[i]=a[j];
+ a[j]=t;
+
+ redo=[];
+ closeModal();
+ persist();
+ render();
+}
+
+function deleteEvent(i){
+ if(!confirm("この行動を削除しますか？"))return;
+
+ B().events.splice(i,1);
+ redo=[];
+ closeModal();
+ persist();
+ render();
+}
+
+function card(c,s){
+ let v=s.chars[c.id];
+ let main=s.order.indexOf(c.id)<3;
+
+ function btn(text,type,k,disabled=false){
+ return `<button ${disabled?"disabled":""}
+ onclick="act('${c.id}','${type}',${k||0})">
+ ${esc(text)}
+ </button>`;
+ }
+
+ return `
+ <div class="card ${main?"":"reserve"}">
+
+ <div class="row">
+ <span class="name">${esc(c.name)}</span>
+ <span class="badge">${main?"メイン":"控え"}</span>
+ ${v.acted?'<span class="badge">行動済</span>':""}
+ <span style="margin-left:auto">
+ 奥義 ${v.ults}/${c.goal||"-"}
+ </span>
+ </div>
+
+ <div class="stats">
+ <span class="sp">SP ${v.sp}</span>
+ <div class="gauge">
+ <div class="fill" style="width:${v.g}%"></div>
+ </div>
+ <span class="${v.g===100?"ready":""}">${v.g}%</span>
+ </div>
+
+ <div class="actions">
+
+ ${btn("通常攻撃","normal",0,!main)}
+ ${btn(c.skills[0].name+" "+(c.skills[0].cost===null?"-":c.skills[0].cost),"skill",0,!main||c.skills[0].cost===null)}
+ ${btn(c.skills[1].name+" "+(c.skills[1].cost===null?"-":c.skills[1].cost),"skill",1,!main||c.skills[1].cost===null)}
+ ${btn("奥義","ult",0,!main||v.g<100)}
+
+ ${btn("被弾","hit",0)}
+ ${btn("反撃 SP-2","hit",-2)}
+ ${btn("SP +1","sp",1)}
+ ${btn("SP -1","sp",-1)}
+
+ <button onclick="swap('${c.id}')">交代</button>
+ <button onclick="manual('${c.id}')">数値修正</button>
+ <button onclick="effect('','${c.id}')">効果追加</button>
+ ${btn("SP +2","sp",2)}
+
+ </div>
+
+ <div class="muted">
+ ${s.effects.filter(e=>e.target===c.id||e.target==="all").map(e=>
+ esc(e.name)+" 残"+(e.end-s.round+1)+"R"
+ ).join(" / ")}
+ </div>
+
+ </div>`;
+}
+
+function logs(rows){
+ return rows.map(r=>`
+ <div class="log">
+ <span>
+ <b>R${r.round}</b>
+ ${esc(r.label)}
+ ${r.warn?'<small class="notice">'+esc(r.warn)+'</small>':""}
+ </span>
+ <button class="small" onclick="editEvent(${r.i})">編集</button>
+ </div>
+ `).join("")||'<p class="muted">記録なし</p>';
+}
+
+function battleView(s){
+
+ let cs=s.order.map(id=>B().chars.find(c=>c.id===id)).filter(Boolean);
+
+ return `
+ <h2>メイン</h2>
+ ${cs.slice(0,3).map(c=>card(c,s)).join("")}
+
+ <h2>控え</h2>
+ ${cs.slice(3).map(c=>card(c,s)).join("")}
+
+ <h2>敵・効果管理</h2>
+ <div class="card">
+
+ <b>${esc(B().enemy)}</b>
+
+ <div class="row" style="margin-top:8px">
+
+ <button class="small" onclick="effect('凍傷','enemy')">凍傷</button>
+ <button class="small" onclick="effect('防御30%ダウン','enemy')">防御↓</button>
+ <button class="small" onclick="effect('かばう','c2')">かばう</button>
+ <button class="small" onclick="effect('攻撃力ダウン','all')">攻撃↓</button>
+ <button class="small" onclick="effect('速度ダウン','all')">速度↓</button>
+ <button class="small" onclick="effect('与ダメージ増加','all')">与ダメ↑</button>
+ <button class="small" onclick="effect()">任意効果</button>
+ <button class="small" onclick="note()">敵行動・メモ</button>
+
+ </div>
+
+ ${s.effects.map((e,i)=>`
+ <div class="log">
+ <span>${esc(e.name)} / 残${e.end-s.round+1}R</span>
+ <button class="small" onclick="clearEffect(${i})">解除</button>
+ </div>
+ `).join("")||'<p class="muted">効果なし</p>'}
+
+ </div>
+
+ <h2>直近の行動</h2>
+ ${logs(s.rows.slice(-6))}
+ <button onclick="setTab('history')">全履歴</button>
+ `;
+}
+
+function historyView(s){
+ let html="";
+
+ for(let r=1;r<=10;r++){
+
+ let rows=s.rows.filter(x=>x.round===r);
+
+ html+=`
+ <details ${r===s.round?"open":""}>
+ <summary>ラウンド ${r} (${rows.length}件)</summary>
+ ${logs(rows)}
+ </details>
+ `;
+ }
+
+ return html+
+ '<button onclick="exportText()">テキスト出力</button>';
+}
+
+function exportText(){
+
+ let s=replay();
+
+ let text=B().enemy+"\n"+
+ "スコア："+B().score+"\n"+
+ "ランク："+B().rank+"\n\n"+
+ s.rows.map(r=>"R"+r.round+" "+r.label).join("\n");
+
+ openModal(`
+ <h2>行動履歴</h2>
+ <textarea id="out" rows="16" readonly>${esc(text)}</textarea>
+ <button onclick="copyText()">コピー</button>
+ `);
+}
+
+async function copyText(){
+ try{
+ await navigator.clipboard.writeText(val("out"));
+ alert("コピーしました");
+ }catch(e){
+ $("#out").select();
+ document.execCommand("copy");
+ }
+}
+
+function rosterView(){
+
+ return `
+ <p class="muted">編成変更は新規戦闘から適用されます。</p>
+
+ <h2>編成</h2>
+
+ ${Array.from({length:5},(_,i)=>`
+ <label>${i<3?"メイン":"控え"} ${i<3?i+1:i-2}
+
+ <select onchange="changeTeam(${i},this.value)">
+
+ <option value="">未設定</option>
+
+ ${db.roster.map(c=>`
+ <option value="${c.id}" ${db.team[i]===c.id?"selected":""}>
+ ${esc(c.name)}
+ </option>
+ `).join("")}
+
+ </select>
+ </label>
+ `).join("")}
+
+ <button class="primary" onclick="resetBattle()">この編成で開始</button>
+
+ <h2>キャラ一覧</h2>
+
+ ${db.roster.map(c=>`
+ <div class="card row">
+ <span style="flex:1">${esc(c.name)}</span>
+ <button onclick="editChar('${c.id}')">編集</button>
+ <button class="danger" onclick="deleteChar('${c.id}')">削除</button>
+ </div>
+ `).join("")}
+
+ <button onclick="editChar()">＋キャラ追加</button>
+
+ <h2>計算設定</h2>
+
+ <div class="grid">
+
+ ${[
+ ["initial","初期SP"],
+ ["roundSP","毎R SP増加"],
+ ["normal","通常ゲージ増加"],
+ ["hit","被弾ゲージ増加"]
+ ].map(a=>`
+ <label>${a[1]}
+ <input type="number" min="0"
+ value="${db.settings[a[0]]}"
+ onchange="db.settings['${a[0]}']=Number(this.value);persist()">
+ </label>
+ `).join("")}
+
+ ${db.settings.skill.map((v,i)=>`
+ <label>SP${i+1} ゲージ増加
+ <input type="number" min="0" value="${v}"
+ onchange="db.settings.skill[${i}]=Number(this.value);persist()">
+ </label>
+ `).join("")}
+
+ </div>
+
+ <label>
+ <input style="display:inline;width:auto" type="checkbox"
+ ${db.settings.firstSP?"checked":""}
+ onchange="db.settings.firstSP=this.checked;persist()">
+ 1R開始時にSP加算
+ </label>
+
+ <label>
+ <input style="display:inline;width:auto" type="checkbox"
+ ${db.settings.reserveSP?"checked":""}
+ onchange="db.settings.reserveSP=this.checked;persist()">
+ 控えにもSP加算
+ </label>
+
+ <button onclick="applySettings()">現在の戦闘にも反映</button>
+ `;
+}
+
+function applySettings(){
+ if(!confirm("現在の戦闘を再計算しますか？"))return;
+
+ B().settings=clone(db.settings);
+
+ B().events.forEach(e=>{
+ if(e.type==="skill"){
+ e.gain=db.settings.skill[e.cost-1]||0;
+ }
+ });
+
+ persist();
+ render();
+}
+
+function changeTeam(i,id){
+ let j=db.team.indexOf(id);
+
+ if(id&&j>=0&&i!==j){
+ let t=db.team[i];
+ db.team[i]=db.team[j];
+ db.team[j]=t;
+ }else{
+ db.team[i]=id;
+ }
+
+ persist();
+ render();
+}
+
+function editChar(id){
+
+ let c=db.roster.find(c=>c.id===id);
+
+ if(!c){
+ c={
+ id:uid(),
+ name:"",
+ goal:0,
+ skills:[
+ {name:"スキル1",cost:null,effect:"",duration:0,target:"self"},
+ {name:"スキル2",cost:null,effect:"",duration:0,target:"self"}
+ ]
+ };
+ }
+
+ openModal(`
+ <h2>キャラ設定</h2>
+
+ <label>名前
+ <input id="cn" value="${esc(c.name)}">
+ </label>
+
+ <label>奥義目標回数
+ <input id="cg" type="number" min="0" value="${c.goal}">
+ </label>
+
+ ${c.skills.map((a,i)=>`
+
+ <h2>スキル${i+1}</h2>
+
+ <label>名称
+ <input id="sn${i}" value="${esc(a.name)}">
+ </label>
+
+ <label>消費SP（未設定は空欄）
+ <input id="sc${i}" type="number" min="1" max="7"
+ value="${a.cost===null?"":a.cost}">
+ </label>
+
+ <label>効果
+ <input id="se${i}" value="${esc(a.effect)}">
+ </label>
+
+ <div class="grid">
+
+ <label>持続R
+ <input id="sd${i}" type="number" min="0" max="10"
+ value="${a.duration}">
+ </label>
+
+ <label>対象
+ <select id="st${i}">
+ ${[
+ ["self","自身"],
+ ["all","味方全体"],
+ ["enemy","敵"]
+ ].map(x=>`
+ <option value="${x[0]}" ${a.target===x[0]?"selected":""}>
+ ${x[1]}
+ </option>
+ `).join("")}
+ </select>
+ </label>
+
+ </div>
+
+ `).join("")}
+
+ <button class="primary" onclick="saveChar('${c.id}')">保存</button>
+
+ `);
+}
+
+function saveChar(id){
+
+ let name=val("cn").trim();
+
+ if(!name)return alert("名前を入力してください");
+
+ let skills=[0,1].map(i=>({
+ name:val("sn"+i)||"スキル"+(i+1),
+ cost:val("sc"+i)===""?null:cap(num("sc"+i),1,7),
+ effect:val("se"+i),
+ duration:cap(num("sd"+i),0,10),
+ target:val("st"+i)
+ }));
+
+ let c={
+ id:id,
+ name:name,
+ goal:Math.max(0,num("cg")),
+ skills:skills
+ };
+
+ let i=db.roster.findIndex(x=>x.id===id);
+
+ if(i<0)db.roster.push(c);
+ else db.roster[i]=c;
+
+ persist();
+ closeModal();
+ render();
+}
+
+function deleteChar(id){
+ if(!confirm("キャラを削除しますか？"))return;
+
+ db.roster=db.roster.filter(c=>c.id!==id);
+ db.team=db.team.map(x=>x===id?"":x);
+
+ persist();
+ render();
+}
+
+function resetBattle(){
+
+ if(db.team.filter(Boolean).length!==5||new Set(db.team).size!==5){
+ return alert("異なる5キャラを設定してください");
+ }
+
+ if(B().events.length&&!confirm("現在の戦闘をリセットしますか？")){
+ return;
+ }
+
+ db.battle=newBattle();
+ redo=[];
+ tab="battle";
+
+ persist();
+ render();
+}
+
+function saveView(){
+
+ return `
+ <h2>現在の戦闘を保存</h2>
+
+ <label>タイトル
+ <input value="${esc(B().title)}"
+ placeholder="例：凍傷10R型"
+ oninput="B().title=this.value;persist()">
+ </label>
+
+ <label>敵
+ <input value="${esc(B().enemy)}"
+ oninput="B().enemy=this.value;persist()">
+ </label>
+
+ <div class="grid">
+
+ <label>スコア
+ <input inputmode="numeric" value="${esc(B().score)}"
+ oninput="B().score=this.value;persist()">
+ </label>
+
+ <label>ランク
+ <input value="${esc(B().rank)}"
+ placeholder="SSS"
+ oninput="B().rank=this.value;persist()">
+ </label>
+
+ </div>
+
+ <button class="primary" onclick="saveBattle()">立ち回りを保存</button>
+ <button onclick="exportText()">テキスト出力</button>
+
+ <h2>保存済み（${db.saved.length}）</h2>
+
+ ${db.saved.map(b=>`
+ <div class="card">
+
+ <div class="row">
+ <input type="checkbox" class="compare" value="${b.id}">
+ <b>${esc(b.title||"無題")}</b>
+ </div>
+
+ <p>${esc(b.enemy)} / ${esc(b.score||"未入力")} / ${esc(b.rank||"-")}</p>
+
+ <div class="row">
+ <button onclick="loadBattle('${b.id}')">呼び出し</button>
+ <button onclick="previewBattle('${b.id}')">履歴</button>
+ <button class="danger" onclick="deleteBattle('${b.id}')">削除</button>
+ </div>
+
+ </div>
+ `).join("")}
+
+ <button onclick="compareBattles()">選択した記録を比較</button>
+
+ <h2>バックアップ</h2>
+ <button onclick="backup()">JSON書き出し</button>
+
+ <label>バックアップ読み込み
+ <input type="file" accept=".json" onchange="restore(event)">
+ </label>
+ `;
+}
+
+function saveBattle(){
+
+ let b=clone(B());
+ b.id=uid();
+ b.title=b.title||new Date().toLocaleString("ja-JP");
+
+ db.saved.unshift(b);
+
+ persist();
+ render();
+ alert("保存しました");
+}
+
+function loadBattle(id){
+
+ if(B().events.length&&!confirm("現在の戦闘を置き換えますか？"))return;
+
+ db.battle=clone(db.saved.find(b=>b.id===id));
+ redo=[];
+ tab="battle";
+
+ persist();
+ render();
+}
+
+function deleteBattle(id){
+
+ if(!confirm("記録を削除しますか？"))return;
+
+ db.saved=db.saved.filter(b=>b.id!==id);
+
+ persist();
+ render();
+}
+
+function previewBattle(id){
+
+ let b=db.saved.find(x=>x.id===id);
+ let s=replay(b);
+
+ openModal(`
+ <h2>${esc(b.title)}</h2>
+ ${s.rows.map(r=>`
+ <div class="log">R${r.round} ${esc(r.label)}</div>
+ `).join("")}
+ `);
+}
+
+function compareBattles(){
+
+ let ids=Array.from(document.querySelectorAll(".compare:checked")).map(x=>x.value);
+ let bs=db.saved.filter(b=>ids.includes(b.id));
+
+ if(bs.length<2)return alert("2件以上選択してください");
+
+ let names=Array.from(new Set(bs.flatMap(b=>b.chars.map(c=>c.name))));
+
+ let items=[
+ ["スコア",b=>b.score],
+ ["ランク",b=>b.rank],
+ ["終了R",b=>replay(b).round]
+ ];
+
+ names.forEach(n=>{
+ items.push([n+" 奥義",b=>{
+ let c=b.chars.find(x=>x.name===n);
+ return c?replay(b).chars[c.id].ults:"-";
+ }]);
+ });
+
+ openModal(`
+ <h2>記録比較</h2>
+
+ <div style="overflow:auto">
+ <table>
+ <tr>
+ <th>項目</th>
+ ${bs.map(b=>`<th>${esc(b.title)}</th>`).join("")}
+ </tr>
+
+ ${items.map(a=>`
+ <tr>
+ <td>${esc(a[0])}</td>
+ ${bs.map(b=>`<td>${esc(a[1](b))}</td>`).join("")}
+ </tr>
+ `).join("")}
+
+ </table>
+ </div>
+
+ <h2>ラウンド別行動</h2>
+
+ ${Array.from({length:10},(_,i)=>`
+ <details>
+ <summary>R${i+1}</summary>
+
+ ${bs.map(b=>`
+ <b>${esc(b.title)}</b>
+ <p>${replay(b).rows.filter(r=>r.round===i+1).map(r=>esc(r.label)).join("<br>")||"-"}</p>
+ `).join("")}
+
+ </details>
+ `).join("")}
+ `);
+}
+
+function backup(){
+
+ let a=document.createElement("a");
+
+ a.href=URL.createObjectURL(new Blob(
+ [JSON.stringify(db,null,2)],
+ {type:"application/json"}
+ ));
+
+ a.download="rekkyo-backup.json";
+ a.click();
+}
+
+async function restore(e){
+
+ try{
+
+ let x=JSON.parse(await e.target.files[0].text());
+
+ if(!Array.isArray(x.roster)||!Array.isArray(x.team)||!Array.isArray(x.saved)||!x.settings||!x.battle){
+ throw Error();
+ }
+
+ replay(x.battle);
+
+ if(confirm("全データを置き換えますか？")){
+ db=x;
+ redo=[];
+ persist();
+ render();
+ }
+
+ }catch(e){
+ alert("バックアップ形式が不正です");
+ }
+}
+
+function render(){
+
+ let s=replay();
+
+ $("#top").innerHTML=`
+ <div class="row">
+
+ <b style="font-size:24px">R ${s.round} / 10</b>
+
+ <span class="muted">${B().events.length}行動</span>
+
+ <button class="small" style="margin-left:auto"
+ onclick="resetBattle()">リセット</button>
+
+ </div>
+ `;
+
+ $("#tabs").innerHTML=[
+ ["battle","戦闘"],
+ ["history","履歴"],
+ ["roster","編成・設定"],
+ ["save","保存・比較"]
+ ].map(a=>`
+ <button class="${tab===a[0]?"active":""}" onclick="setTab('${a[0]}')">
+ ${a[1]}
+ </button>
+ `).join("");
+
+ if(tab==="battle"){
+ $("#view").innerHTML=battleView(s);
+ }else if(tab==="history"){
+ $("#view").innerHTML=historyView(s);
+ }else if(tab==="roster"){
+ $("#view").innerHTML=rosterView();
+ }else{
+ $("#view").innerHTML=saveView();
+ }
+
+ $("#bottom").innerHTML=`
+ <button ${B().events.length?"":"disabled"} onclick="undo()">
+ ↶ Undo
+ </button>
+
+ <button ${redo.length?"":"disabled"} onclick="redoEvent()">
+ ↷ Redo
+ </button>
+
+ <button class="primary" ${s.round>=10?"disabled":""}
+ onclick="add({type:'next'})">
+ 次のRへ
+ </button>
+ `;
+}
+
+try{
+ persist();
+ render();
+}catch(e){
+ $("#error").textContent="初期化エラー："+e.message;
+ $("#view").textContent="アプリを起動できませんでした。";
+}
+
+</script>
+</body>
+</html>
