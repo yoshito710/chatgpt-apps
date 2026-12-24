@@ -1,0 +1,3159 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>家具配置シミュレーター</title>
+
+<style>
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  background: #f4f5f7;
+  color: #263238;
+}
+
+header, section {
+  padding: 8px;
+}
+
+button, input, select {
+  font-size: 16px;
+  padding: 9px;
+  margin: 3px;
+  border: 1px solid #c5cbd3;
+  border-radius: 8px;
+}
+
+button {
+  background: white;
+  color: #263238;
+  cursor: pointer;
+}
+
+button:active {
+  background: #dce9ff;
+}
+
+canvas {
+  width: 100%;
+  height: 52vh;
+  display: block;
+  background: white;
+  touch-action: none;
+}
+
+label {
+  display: inline-block;
+}
+
+#edit {
+  background: white;
+  border-top: 1px solid #ddd;
+}
+
+input[type="number"] {
+  width: 85px;
+}
+
+small {
+  display: block;
+  color: #777;
+}
+
+.title {
+  font-size: 18px;
+  font-weight: bold;
+  padding: 6px;
+}
+
+.primary {
+  background: #2563eb;
+  color: white;
+  border-color: #2563eb;
+}
+
+.danger {
+  color: #d32f2f;
+}
+
+.move-panel {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  max-width: 360px;
+  margin: auto;
+}
+
+.move-panel button {
+  min-height: 44px;
+}
+</style>
+</head>
+
+<body>
+
+<header>
+  <div class="title">家具配置シミュレーター</div>
+
+  <button onclick="zoomRoom(0)">全体</button>
+  <button onclick="zoomRoom(1)">洋室1</button>
+  <button onclick="zoomRoom(2)">洋室2</button>
+  <button onclick="zoomRoom(3)">洋室3</button>
+  <button onclick="zoomRoom(4)">LDK</button>
+
+  <br>
+
+  <label><input type="checkbox" id="grid" checked>マス目</label>
+  <label><input type="checkbox" id="snap" checked>吸着</label>
+  <label><input type="checkbox" id="names" checked>名前</label>
+  <label><input type="checkbox" id="dims" checked>寸法</label>
+
+  <button onclick="undo()">↶</button>
+  <button onclick="redo()">↷</button>
+</header>
+
+<canvas id="c"></canvas>
+
+<section>
+  <button class="primary" onclick="add()">＋家具追加</button>
+
+  <select id="list">
+    <option value="">家具一覧</option>
+  </select>
+
+  <button onclick="exportPNG()">画像保存</button>
+  <button onclick="$('file').click()">読み込み</button>
+
+  <input hidden type="file" id="file" accept="image/png">
+
+  <small>1マス＝10cm／寸法は概算図面を基準</small>
+</section>
+
+<section id="edit" hidden>
+
+  <input id="nm" placeholder="家具の名前">
+
+  <br>
+
+  幅
+  <input id="w" type="number" min="1">
+  cm
+
+  奥行
+  <input id="h" type="number" min="1">
+  cm
+
+  <br>
+
+  角度
+  <input id="a" type="number">
+  °
+
+  <select id="shape">
+    <option value="rect">長方形</option>
+    <option value="ellipse">円形</option>
+  </select>
+
+  <input id="color" type="color">
+
+  <label>
+    <input id="alpha" type="checkbox">
+    半透明
+  </label>
+
+  <div class="move-panel">
+    <button onclick="rotate(-90)">↶90°</button>
+    <button onclick="move(0,-step)">↑</button>
+    <button onclick="rotate(90)">90°↷</button>
+
+    <button onclick="move(-step,0)">←</button>
+    <button id="stepButton" onclick="changeStep()">10cm</button>
+    <button onclick="move(step,0)">→</button>
+
+    <button onclick="duplicate()">複製</button>
+    <button onclick="move(0,step)">↓</button>
+    <button class="danger" onclick="removeItem()">削除</button>
+  </div>
+
+  <button onclick="$('photo').click()">写真追加</button>
+
+  <input hidden id="photo" type="file" accept="image/*">
+
+  <img id="preview"
+       style="max-width:100px;max-height:80px">
+
+</section>
+
+<script>
+
+const $ = id => document.getElementById(id);
+
+const c = $('c');
+const ctx = c.getContext('2d');
+
+let items = [];
+let sel = -1;
+let history = [];
+let future = [];
+let step = 10;
+
+let view = [0,0,980,1050];
+let fit = 1;
+let ox = 0;
+let oy = 0;
+
+let drag = null;
+let pts = new Map();
+let pinch = null;
+
+const controls = [
+  'grid',
+  'snap',
+  'names',
+  'dims'
+];
+
+/* =========================
+   間取り設定
+   すべてcm単位
+========================= */
+
+const rooms = [
+
+  ['洋室2',100,100,280,370,'#faf4e9'],
+
+  ['CL2-1',0,100,90,180,'#eaded2'],
+  ['CL2-2',0,290,90,180,'#eaded2'],
+
+  ['洋室1',390,190,280,370,'#faf4e9'],
+
+  ['CL1-1',680,190,90,180,'#eaded2'],
+  ['CL1-2',680,380,90,180,'#eaded2'],
+
+  ['洋室3',0,580,270,370,'#faf4e9'],
+
+  ['CL3-2',0,480,90,90,'#eaded2'],
+  ['CL3-1',100,480,195,90,'#eaded2'],
+
+  ['浴室',780,230,180,180,'#dbeaf0'],
+  ['洗面脱衣室',780,420,180,180,'#dbeaf0'],
+
+  ['ホール',735,610,130,130,'#eee8dd'],
+  ['トイレ',875,610,90,130,'#dbeaf0'],
+  ['玄関',735,750,130,130,'#ddd9d2']
+
+];
+
+const ldk = [
+  [305,480],
+  [380,480],
+  [380,570],
+  [725,570],
+  [725,1040],
+  [390,1040],
+  [390,960],
+  [280,960],
+  [280,580],
+  [305,580]
+];
+
+const balconies = [
+
+  [
+    [0,0],
+    [480,0],
+    [480,90],
+    [770,90],
+    [770,180],
+    [390,180],
+    [390,90],
+    [0,90]
+  ],
+
+  [
+    [0,960],
+    [380,960],
+    [380,1050],
+    [0,1050]
+  ]
+
+];
+
+/* =========================
+   保存・履歴
+========================= */
+
+function state(){
+
+  return {
+    items,
+    ppm: 1,
+    settings: controls.map(k => $(k).checked)
+  };
+
+}
+
+function save(){
+
+  try {
+
+    localStorage.setItem(
+      'room-vector-v1',
+      JSON.stringify(state())
+    );
+
+  } catch(e) {
+
+    console.warn('自動保存できませんでした');
+
+  }
+
+}
+
+function restore(s){
+
+  items = s.items || [];
+
+  if(s.settings){
+
+    controls.forEach((k,i) => {
+      $(k).checked = s.settings[i];
+    });
+
+  }
+
+  sel = -1;
+  refresh();
+
+}
+
+function checkpoint(){
+
+  history.push(JSON.stringify(state()));
+
+  if(history.length > 20){
+    history.shift();
+  }
+
+  future = [];
+
+}
+
+function undo(){
+
+  if(!history.length) return;
+
+  future.push(JSON.stringify(state()));
+
+  restore(JSON.parse(history.pop()));
+
+  save();
+
+}
+
+function redo(){
+
+  if(!future.length) return;
+
+  history.push(JSON.stringify(state()));
+
+  restore(JSON.parse(future.pop()));
+
+  save();
+
+}
+
+/* =========================
+   間取り描画
+========================= */
+
+function poly(g,p,fill){
+
+  g.beginPath();
+
+  p.forEach(([x,y],i) => {
+
+    if(i) g.lineTo(x,y);
+    else g.moveTo(x,y);
+
+  });
+
+  g.closePath();
+
+  g.fillStyle = fill;
+  g.fill();
+
+  g.strokeStyle = '#555';
+  g.lineWidth = 8;
+  g.stroke();
+
+}
+
+function planPath(){
+
+  let p = new Path2D();
+
+  rooms.forEach(r => {
+    p.rect(r[1],r[2],r[3],r[4]);
+  });
+
+  p.moveTo(...ldk[0]);
+
+  ldk.slice(1).forEach(v => {
+    p.lineTo(...v);
+  });
+
+  p.closePath();
+
+  return p;
+
+}
+
+function drawPlan(g){
+
+  g.fillStyle = '#fff';
+  g.fillRect(0,0,980,1050);
+
+  balconies.forEach(p => {
+    poly(g,p,'#d8d8d8');
+  });
+
+  poly(g,ldk,'#fff5df');
+
+  for(let [n,x,y,w,h,col] of rooms){
+
+    g.fillStyle = col;
+    g.fillRect(x,y,w,h);
+
+    g.strokeStyle = '#555';
+    g.lineWidth = 8;
+    g.strokeRect(x,y,w,h);
+
+    g.fillStyle = '#444';
+    g.font = '16px sans-serif';
+    g.textAlign = 'center';
+
+    g.fillText(n,x+w/2,y+h/2,w-8);
+
+  }
+
+  g.fillStyle = '#444';
+  g.font = '22px sans-serif';
+  g.textAlign = 'center';
+  g.fillText('LDK',520,720);
+
+  g.font = '14px sans-serif';
+
+  g.fillText('バルコニー',230,45);
+  g.fillText('バルコニー',170,1005);
+
+  function box(x,y,w,h,n){
+
+    g.fillStyle = '#cbd2d5';
+    g.fillRect(x,y,w,h);
+
+    g.strokeStyle = '#555';
+    g.lineWidth = 2;
+    g.strokeRect(x,y,w,h);
+
+    g.fillStyle = '#333';
+    g.font = '12px sans-serif';
+
+    g.fillText(n,x+w/2,y+h/2,w-4);
+
+  }
+
+  // キッチン
+
+  box(655,800,70,240,'');
+  box(665,810,50,70,'シンク');
+  box(665,960,50,65,'コンロ');
+
+  for(let [x,y] of [
+    [680,975],
+    [700,990],
+    [680,1010]
+  ]){
+
+    g.beginPath();
+    g.arc(x,y,7,0,Math.PI*2);
+    g.stroke();
+
+  }
+
+  // 水回り
+
+  box(790,240,155,85,'浴槽');
+  box(900,530,50,60,'洗面');
+  box(900,620,40,65,'便器');
+
+  // エアコン
+
+  [
+    [300,105],
+    [395,195],
+    [5,880],
+    [285,925]
+  ].forEach(([x,y]) => {
+    box(x,y,70,25,'AC');
+  });
+
+  function line(x,y,X,Y,col,w){
+
+    g.beginPath();
+    g.moveTo(x,y);
+    g.lineTo(X,Y);
+    g.strokeStyle = col;
+    g.lineWidth = w;
+    g.stroke();
+
+  }
+
+  function windowLine(x,y,X,Y){
+
+    line(x,y,X,Y,'#fff',9);
+    line(x,y,X,Y,'#6e9eb4',3);
+
+  }
+
+  // 窓
+
+  [
+    [145,100,295,100],
+    [460,190,620,190],
+    [80,950,230,950],
+    [435,1040,625,1040]
+  ].forEach(v => windowLine(...v));
+
+  // 扉
+
+  function door(x,y,dx,dy){
+
+    line(x,y,x+dx,y+dy,'#fff5df',10);
+
+    let len = Math.hypot(dx,dy);
+
+    line(x,y,x-dy,y+dx,'#777',2);
+
+    g.beginPath();
+
+    let a = Math.atan2(dy,dx);
+
+    g.arc(x,y,len,a,a+Math.PI/2);
+
+    g.strokeStyle = '#999';
+    g.lineWidth = 1;
+    g.stroke();
+
+  }
+
+  door(305,470,65,0);
+  // 洋室3の引き戸
+line(270,580,270,790,'#fff5df',10);
+line(280,580,280,790,'#fff5df',10);
+
+line(272,580,272,790,'#888',2);
+line(278,580,278,790,'#888',2);
+
+line(272,580,272,690,'#555',4);
+line(278,680,278,790,'#555',4);
+  door(725,600,0,75);
+  door(780,600,65,0);
+  door(875,675,0,60);
+  door(755,880,75,0);
+  door(390,960,0,75);
+
+  windowLine(470,560,620,560);
+
+}
+
+/* =========================
+   家具描画
+========================= */
+
+function paint(g,selection){
+
+  drawPlan(g);
+
+  // 10cmマス目
+
+  if($('grid').checked){
+
+    g.save();
+    g.clip(planPath());
+
+    g.strokeStyle = '#7774';
+    g.lineWidth = .5;
+    g.beginPath();
+
+    for(let x=0;x<980;x+=10){
+
+      g.moveTo(x,0);
+      g.lineTo(x,1050);
+
+    }
+
+    for(let y=0;y<1050;y+=10){
+
+      g.moveTo(0,y);
+      g.lineTo(980,y);
+
+    }
+
+    g.stroke();
+    g.restore();
+
+  }
+
+  items.forEach((o,i) => {
+
+    g.save();
+
+    g.translate(o.x,o.y);
+    g.rotate(o.a*Math.PI/180);
+
+    let w = o.w;
+    let h = o.h;
+
+    g.beginPath();
+
+    if(o.shape === 'ellipse'){
+
+      g.ellipse(
+        0,0,w/2,h/2,0,0,Math.PI*2
+      );
+
+    }else{
+
+      g.rect(-w/2,-h/2,w,h);
+
+    }
+
+    g.fillStyle = o.color;
+    g.globalAlpha = o.alpha ? .5 : 1;
+    g.fill();
+
+    g.globalAlpha = 1;
+
+    g.strokeStyle =
+      selection && i===sel
+      ? '#006aff'
+      : '#333';
+
+    g.lineWidth =
+      selection && i===sel ? 4 : 1;
+
+    g.stroke();
+    g.clip();
+
+    g.fillStyle = '#111';
+    g.font = 'bold 15px sans-serif';
+    g.textAlign = 'center';
+
+    if($('names').checked){
+
+      g.fillText(
+        o.n,0,-3,Math.max(1,w-4)
+      );
+
+    }
+
+    if($('dims').checked){
+
+      g.fillText(
+        o.w+'×'+o.h,
+        0,15,Math.max(1,w-4)
+      );
+
+    }
+
+    g.restore();
+
+  });
+
+}
+
+function draw(){
+
+  let r = c.getBoundingClientRect();
+
+  c.width = r.width * devicePixelRatio;
+  c.height = r.height * devicePixelRatio;
+
+  ctx.scale(devicePixelRatio,devicePixelRatio);
+
+  fit = Math.min(
+    r.width/view[2],
+    r.height/view[3]
+  );
+
+  ox = (r.width-view[2]*fit)/2-view[0]*fit;
+  oy = (r.height-view[3]*fit)/2-view[1]*fit;
+
+  ctx.translate(ox,oy);
+  ctx.scale(fit,fit);
+
+  paint(ctx,true);
+
+}
+
+/* =========================
+   家具操作
+========================= */
+
+function refresh(){
+
+  $('list').innerHTML =
+    '<option value="">家具一覧</option>';
+
+  items.forEach((o,i) => {
+
+    let p = document.createElement('option');
+
+    p.value = i;
+    p.textContent =
+      o.n+' '+o.w+'×'+o.h;
+
+    $('list').append(p);
+
+  });
+
+  $('list').value = sel<0 ? '' : sel;
+
+  $('edit').hidden = sel<0;
+
+  if(sel>=0){
+
+    let o = items[sel];
+
+    for(let [k,v] of Object.entries({
+
+      nm:o.n,
+      w:o.w,
+      h:o.h,
+      a:o.a,
+      shape:o.shape,
+      color:o.color
+
+    })){
+
+      $(k).value = v;
+
+    }
+
+    $('alpha').checked = o.alpha;
+
+    $('preview').src = o.photo || '';
+    $('preview').hidden = !o.photo;
+
+  }
+
+  draw();
+
+}
+
+function done(){
+
+  refresh();
+  save();
+
+}
+
+function add(){
+
+  checkpoint();
+
+  items.push({
+
+    n:'家具',
+    w:100,
+    h:60,
+    a:0,
+
+    x:view[0]+view[2]/2,
+    y:view[1]+view[3]/2,
+
+    shape:'rect',
+    color:'#d6b58a',
+    alpha:true
+
+  });
+
+  sel = items.length-1;
+
+  done();
+
+  $('nm').focus();
+
+}
+
+function move(x,y){
+
+  if(sel<0) return;
+
+  checkpoint();
+
+  items[sel].x += x;
+  items[sel].y += y;
+
+  done();
+
+}
+
+function changeStep(){
+
+  step = step===10 ? 1 : step===1 ? 50 : 10;
+
+  $('stepButton').textContent = step+'cm';
+
+}
+
+function rotate(a){
+
+  if(sel<0) return;
+
+  checkpoint();
+
+  items[sel].a =
+    (items[sel].a+a+360)%360;
+
+  done();
+
+}
+
+function duplicate(){
+
+  if(sel<0) return;
+
+  checkpoint();
+
+  items.push({
+
+    ...items[sel],
+
+    x:items[sel].x+10,
+    y:items[sel].y+10
+
+  });
+
+  sel = items.length-1;
+
+  done();
+
+}
+
+function removeItem(){
+
+  if(sel<0) return;
+
+  checkpoint();
+
+  items.splice(sel,1);
+
+  sel = -1;
+
+  done();
+
+}
+
+$('list').onchange = () => {
+
+  sel = $('list').value===''
+    ? -1
+    : +$('list').value;
+
+  refresh();
+
+};
+
+for(let k of [
+  'nm','w','h','a',
+  'shape','color','alpha'
+]){
+
+  $(k).onchange = () => {
+
+    if(sel<0) return;
+
+    checkpoint();
+
+    let o = items[sel];
+
+    o.n = $('nm').value || '家具';
+
+    o.w = Math.max(
+      1,Number($('w').value)||1
+    );
+
+    o.h = Math.max(
+      1,Number($('h').value)||1
+    );
+
+    o.a = Number($('a').value)||0;
+
+    o.shape = $('shape').value;
+    o.color = $('color').value;
+    o.alpha = $('alpha').checked;
+
+    done();
+
+  };
+
+}
+
+controls.forEach(k => {
+
+  $(k).onchange = () => {
+
+    draw();
+    save();
+
+  };
+
+});
+
+/* =========================
+   部屋別表示
+========================= */
+
+function zoomRoom(i){
+
+  view = [
+
+    [0,0,980,1050],
+    [390,180,400,400],
+    [0,90,400,400],
+    [0,570,310,400],
+    [280,470,450,580]
+
+  ][i];
+
+  draw();
+
+}
+
+/* =========================
+   タッチ操作
+========================= */
+
+function pos(e){
+
+  let r = c.getBoundingClientRect();
+
+  return [
+
+    (e.clientX-r.left-ox)/fit,
+    (e.clientY-r.top-oy)/fit
+
+  ];
+
+}
+
+c.onpointerdown = e => {
+
+  c.setPointerCapture(e.pointerId);
+
+  pts.set(
+    e.pointerId,
+    [e.clientX,e.clientY]
+  );
+
+  if(pts.size===2){
+
+    let p = [...pts.values()];
+
+    pinch = {
+
+      d:Math.hypot(
+        p[0][0]-p[1][0],
+        p[0][1]-p[1][1]
+      ),
+
+      v:[...view]
+
+    };
+
+    drag = null;
+    return;
+
+  }
+
+  let [x,y] = pos(e);
+
+  sel = -1;
+
+  for(let i=items.length-1;i>=0;i--){
+
+    let o = items[i];
+
+    let a = -o.a*Math.PI/180;
+
+    let dx = x-o.x;
+    let dy = y-o.y;
+
+    let u =
+      dx*Math.cos(a)-dy*Math.sin(a);
+
+    let v =
+      dx*Math.sin(a)+dy*Math.cos(a);
+
+    let hit = o.shape==='ellipse'
+
+      ? (u/o.w*2)**2+(v/o.h*2)**2<=1
+
+      : Math.abs(u)<=o.w/2
+        && Math.abs(v)<=o.h/2;
+
+    if(hit){
+
+      sel = i;
+      break;
+
+    }
+
+  }
+
+  if(sel>=0){
+
+    drag = {
+
+      x,y,
+
+      ox:items[sel].x,
+      oy:items[sel].y,
+
+      started:false
+
+    };
+
+  }else{
+
+    drag = {
+
+      pan:true,
+      x:e.clientX,
+      y:e.clientY,
+      v:[...view]
+
+    };
+
+  }
+
+  refresh();
+
+};
+
+c.onpointermove = e => {
+
+  if(!pts.has(e.pointerId)) return;
+
+  pts.set(
+    e.pointerId,
+    [e.clientX,e.clientY]
+  );
+
+  if(pinch && pts.size===2){
+
+    let p = [...pts.values()];
+
+    let distance = Math.hypot(
+      p[0][0]-p[1][0],
+      p[0][1]-p[1][1]
+    );
+
+    let f = Math.max(
+      .15,
+      Math.min(
+        4,
+        pinch.d/Math.max(1,distance)
+      )
+    );
+
+    let v = pinch.v;
+
+    view = [
+
+      v[0]+v[2]*(1-f)/2,
+      v[1]+v[3]*(1-f)/2,
+      v[2]*f,
+      v[3]*f
+
+    ];
+
+    draw();
+    return;
+
+  }
+
+  if(!drag) return;
+
+  if(drag.pan){
+
+    view = [
+
+      drag.v[0]-(e.clientX-drag.x)/fit,
+      drag.v[1]-(e.clientY-drag.y)/fit,
+      drag.v[2],
+      drag.v[3]
+
+    ];
+
+    draw();
+    return;
+
+  }
+
+  let [x,y] = pos(e);
+
+  if(!drag.started){
+
+    checkpoint();
+    drag.started = true;
+
+  }
+
+  let o = items[sel];
+
+  o.x = drag.ox+x-drag.x;
+  o.y = drag.oy+y-drag.y;
+
+  if($('snap').checked){
+
+    o.x = Math.round(o.x/10)*10;
+    o.y = Math.round(o.y/10)*10;
+
+  }
+
+  draw();
+
+};
+
+c.onpointerup =
+c.onpointercancel = e => {
+
+  pts.delete(e.pointerId);
+
+  drag = null;
+  pinch = null;
+
+  save();
+
+};
+
+/* =========================
+   家具写真
+========================= */
+
+$('photo').onchange = () => {
+
+  let f = $('photo').files[0];
+  let i = sel;
+
+  if(!f || i<0) return;
+
+  let r = new FileReader();
+
+  r.onload = () => {
+
+    let im = new Image();
+
+    im.onload = () => {
+
+      if(!items[i]) return;
+
+      let t = document.createElement('canvas');
+
+      let s = Math.min(
+        1,400/Math.max(im.width,im.height)
+      );
+
+      t.width = im.width*s;
+      t.height = im.height*s;
+
+      t.getContext('2d').drawImage(
+        im,0,0,t.width,t.height
+      );
+
+      checkpoint();
+
+      items[i].photo =
+        t.toDataURL('image/jpeg',.7);
+
+      done();
+
+    };
+
+    im.src = r.result;
+
+  };
+
+  r.readAsDataURL(f);
+
+  $('photo').value = '';
+
+};
+
+/* =========================
+   PNG保存・復元
+========================= */
+
+function crc(b){
+
+  let c = 0xffffffff;
+
+  for(let x of b){
+
+    c ^= x;
+
+    for(let i=0;i<8;i++){
+
+      c = (c>>>1)^
+        ((c&1)?0xedb88320:0);
+
+    }
+
+  }
+
+  return (c^0xffffffff)>>>0;
+
+}
+
+function chunk(data){
+
+  let body = new TextEncoder().encode(
+
+    'room\0'+JSON.stringify(data)
+
+  );
+
+  let b = new Uint8Array(body.length+12);
+  let v = new DataView(b.buffer);
+
+  v.setUint32(0,body.length);
+
+  b.set([116,69,88,116],4);
+  b.set(body,8);
+
+  v.setUint32(
+
+    b.length-4,
+    crc(b.subarray(4,b.length-4))
+
+  );
+
+  return b;
+
+}
+
+async function exportPNG(){
+
+  let t = document.createElement('canvas');
+
+  t.width = 980;
+  t.height = 1050;
+
+  paint(t.getContext('2d'),false);
+
+  let blob = await new Promise(r => {
+    t.toBlob(r,'image/png');
+  });
+
+  let b = new Uint8Array(
+    await blob.arrayBuffer()
+  );
+
+  let out = new Blob([
+
+    b.subarray(0,b.length-12),
+
+    chunk(state()),
+
+    b.subarray(b.length-12)
+
+  ],{type:'image/png'});
+
+  let url = URL.createObjectURL(out);
+
+  let a = document.createElement('a');
+
+  a.href = url;
+  a.download = 'room-'+Date.now()+'.png';
+
+  a.click();
+
+  setTimeout(() => {
+    URL.revokeObjectURL(url);
+  },10000);
+
+}
+
+$('file').onchange = async () => {
+
+  try{
+
+    let b = new Uint8Array(
+
+      await $('file').files[0].arrayBuffer()
+
+    );
+
+    let v = new DataView(b.buffer);
+
+    for(let p=8;p+12<=b.length;){
+
+      let n = v.getUint32(p);
+
+      let type = String.fromCharCode(
+        ...b.subarray(p+4,p+8)
+      );
+
+      if(p+n+12>b.length) break;
+
+      if(type==='tEXt'){
+
+        let s = new TextDecoder().decode(
+          b.subarray(p+8,p+8+n)
+        );
+
+        if(s.startsWith('room\0')){
+
+          let data = JSON.parse(s.slice(5));
+
+          if(!Array.isArray(data.items)){
+            throw Error();
+          }
+
+          checkpoint();
+
+          restore(data);
+          save();
+
+          return;
+
+        }
+
+      }
+
+      p += n+12;
+
+    }
+
+    throw Error();
+
+  }catch(e){
+
+    alert(
+      '復元データ付きのPNGを選択してください'
+    );
+
+  }finally{
+
+    $('file').value = '';
+
+  }
+
+};
+
+/* =========================
+   初期化
+========================= */
+
+window.onresize = draw;
+
+try{
+
+  let s = localStorage.getItem(
+    'room-vector-v1'
+  );
+
+  if(s){
+
+    restore(JSON.parse(s));
+
+  }else{
+
+    refresh();
+
+  }
+
+}catch(e){
+
+  refresh();
+
+}
+
+</script>
+<style>
+html, body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: manipulation;
+}
+
+body {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+body > header,
+body > section {
+  flex-shrink: 0;
+  padding: 4px;
+}
+
+.title {
+  font-size: 15px;
+  padding: 2px 5px;
+}
+
+button, input, select {
+  font-size: 16px;
+  padding: 5px;
+  margin: 2px;
+  touch-action: manipulation;
+}
+
+header button {
+  font-size: 14px;
+  min-height: 34px;
+}
+
+header label {
+  font-size: 12px;
+}
+
+header input[type="checkbox"] {
+  margin: 3px;
+}
+
+#c {
+  flex: 1 1 0;
+  min-height: 0;
+  height: 0;
+  width: 100%;
+  touch-action: none;
+}
+
+#edit {
+  padding: 4px;
+  background: white;
+}
+
+#edit[hidden] {
+  display: none !important;
+}
+
+.compact-row {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  width: 100%;
+}
+
+.compact-row > * {
+  min-width: 0;
+}
+
+.compact-row input {
+  width: 100%;
+}
+
+.compact-row label {
+  flex: 1;
+  font-size: 11px;
+}
+
+#nm {
+  width: 100%;
+  margin: 2px 0;
+}
+
+.compact-actions {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 3px;
+  margin-top: 3px;
+}
+
+.compact-actions button {
+  margin: 0;
+  padding: 5px 1px;
+  min-height: 36px;
+  font-size: 14px;
+}
+
+#mainToolbar {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+}
+
+#mainToolbar button {
+  white-space: nowrap;
+  font-size: 12px;
+  min-height: 36px;
+}
+
+#mainToolbar select {
+  flex: 1;
+  min-width: 0;
+  width: 0;
+}
+
+#detailDialog {
+  width: min(92%, 380px);
+  max-height: 85dvh;
+  overflow: auto;
+  border: 0;
+  border-radius: 14px;
+  padding: 14px;
+  color: #263238;
+}
+
+#detailDialog::backdrop {
+  background: #0006;
+}
+
+.detail-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 7px 0;
+}
+
+.layer-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.layer-buttons button {
+  min-height: 40px;
+}
+
+#detailDialog h3 {
+  margin: 0 0 10px;
+}
+
+#opacityRange {
+  width: 65%;
+}
+
+small {
+  font-size: 10px;
+}
+</style>
+
+<script>
+(function () {
+
+  // ブラウザの意図しない拡大を抑止
+  const viewport =
+    document.querySelector('meta[name="viewport"]');
+
+  viewport.content =
+    'width=device-width, initial-scale=1, ' +
+    'maximum-scale=1, user-scalable=no';
+
+  document.addEventListener(
+    'dblclick',
+    e => e.preventDefault(),
+    { passive: false }
+  );
+
+  // 既存の入力欄を保持
+  const oldName = $('nm');
+  const oldW = $('w');
+  const oldH = $('h');
+  const oldA = $('a');
+  const oldShape = $('shape');
+  const oldColor = $('color');
+  const oldAlpha = $('alpha');
+  const oldPhoto = $('photo');
+  const oldPreview = $('preview');
+  const oldStep = $('stepButton');
+  const oldList = $('list');
+  const oldFile = $('file');
+
+  // メイン操作欄
+  const toolbar = oldList.parentElement;
+
+  toolbar.innerHTML = `
+    <div id="mainToolbar">
+      <button class="primary"
+        onclick="add()">＋家具</button>
+
+      <button onclick="addArea()">
+        ＋空間
+      </button>
+
+      <span id="listSlot"
+        style="display:contents"></span>
+
+      <button onclick="exportPNG()">
+        保存
+      </button>
+
+      <button onclick="$('file').click()">
+        読込
+      </button>
+    </div>
+
+    <small>1マス＝10cm／概算図面</small>
+  `;
+
+  $('listSlot').replaceWith(oldList);
+  toolbar.appendChild(oldFile);
+
+  // 家具操作欄をコンパクト化
+  $('edit').innerHTML = `
+    <div id="nameSlot"></div>
+
+    <div class="compact-row">
+      <label>幅(cm)
+        <span id="widthSlot"></span>
+      </label>
+
+      <label>奥行(cm)
+        <span id="heightSlot"></span>
+      </label>
+
+      <label>角度(°)
+        <span id="angleSlot"></span>
+      </label>
+    </div>
+
+    <div class="compact-actions">
+
+      <button onclick="rotate(-90)">
+        ↶90°
+      </button>
+
+      <button onclick="move(0,-step)">
+        ↑
+      </button>
+
+      <button onclick="rotate(90)">
+        90°↷
+      </button>
+
+      <button onclick="changeLayer(1)">
+        前面
+      </button>
+
+      <button onclick="changeLayer(-1)">
+        背面
+      </button>
+
+      <button onclick="move(-step,0)">
+        ←
+      </button>
+
+      <span id="stepSlot"
+        style="display:contents"></span>
+
+      <button onclick="move(step,0)">
+        →
+      </button>
+
+      <button onclick="duplicate()">
+        複製
+      </button>
+
+      <button class="danger"
+        onclick="removeItem()">
+        削除
+      </button>
+
+      <button onclick="deselectItem()">
+        閉じる
+      </button>
+
+      <button onclick="move(0,step)">
+        ↓
+      </button>
+
+      <button
+        style="grid-column:span 3"
+        onclick="openDetails()">
+        詳細設定
+      </button>
+
+    </div>
+  `;
+
+  $('nameSlot').replaceWith(oldName);
+  $('widthSlot').replaceWith(oldW);
+  $('heightSlot').replaceWith(oldH);
+  $('angleSlot').replaceWith(oldA);
+  $('stepSlot').replaceWith(oldStep);
+
+  // 詳細設定ポップアップ
+  const dialog =
+    document.createElement('dialog');
+
+  dialog.id = 'detailDialog';
+
+  dialog.innerHTML = `
+    <h3>詳細設定</h3>
+
+    <div class="detail-row">
+      形状
+      <span id="shapeSlot"></span>
+    </div>
+
+    <div class="detail-row">
+      色
+      <span id="colorSlot"></span>
+    </div>
+
+    <div class="detail-row">
+      半透明
+      <span id="alphaSlot"></span>
+    </div>
+
+    <div class="detail-row">
+      不透明度
+      <input type="range"
+        id="opacityRange"
+        min="0" max="100" value="50">
+
+      <span id="opacityText">50%</span>
+    </div>
+
+    <div class="detail-row">
+      文字を表示しない
+      <input type="checkbox"
+        id="hideText">
+    </div>
+
+    <hr>
+
+    <h3>重なり順</h3>
+
+    <div class="layer-buttons">
+
+      <button onclick="changeLayer('top')">
+        最前面
+      </button>
+
+      <button onclick="changeLayer('bottom')">
+        最背面
+      </button>
+
+      <button onclick="changeLayer(1)">
+        1つ前面へ
+      </button>
+
+      <button onclick="changeLayer(-1)">
+        1つ背面へ
+      </button>
+
+    </div>
+
+    <hr>
+
+    <button onclick="$('photo').click()">
+      写真追加
+    </button>
+
+    <div id="photoSlot"></div>
+    <div id="previewSlot"></div>
+
+    <button class="primary"
+      style="width:100%;margin-top:12px"
+      onclick="$('detailDialog').close()">
+      閉じる
+    </button>
+  `;
+
+  document.body.appendChild(dialog);
+
+  $('shapeSlot').replaceWith(oldShape);
+  $('colorSlot').replaceWith(oldColor);
+  $('alphaSlot').replaceWith(oldAlpha);
+  $('photoSlot').replaceWith(oldPhoto);
+  $('previewSlot').replaceWith(oldPreview);
+
+  // 選択解除
+  window.deselectItem = function () {
+    sel = -1;
+    refresh();
+  };
+
+  // 重なり順変更
+  window.changeLayer = function (direction) {
+
+    if (sel < 0) return;
+
+    let target;
+
+    if (direction === 'top') {
+      target = items.length - 1;
+    } else if (direction === 'bottom') {
+      target = 0;
+    } else {
+      target = Math.max(
+        0,
+        Math.min(
+          items.length - 1,
+          sel + direction
+        )
+      );
+    }
+
+    if (target === sel) return;
+
+    checkpoint();
+
+    const item = items.splice(sel, 1)[0];
+
+    items.splice(target, 0, item);
+
+    sel = target;
+
+    done();
+  };
+
+  // 色だけの空間を追加
+  window.addArea = function () {
+
+    checkpoint();
+
+    items.unshift({
+      n: '空間エリア',
+      w: 150,
+      h: 150,
+      a: 0,
+
+      x: view[0] + view[2] / 2,
+      y: view[1] + view[3] / 2,
+
+      shape: 'rect',
+      color: '#79bfa0',
+      alpha: true,
+      opacity: 0.35,
+      hideText: true,
+      area: true
+    });
+
+    sel = 0;
+
+    done();
+  };
+
+  // 詳細設定を表示
+  window.openDetails = function () {
+
+    if (sel < 0) return;
+
+    const o = items[sel];
+
+    $('opacityRange').value =
+      Math.round(
+        (o.opacity ?? (o.alpha ? 0.5 : 1))
+        * 100
+      );
+
+    $('opacityText').textContent =
+      $('opacityRange').value + '%';
+
+    $('hideText').checked = !!o.hideText;
+
+    $('detailDialog').showModal();
+  };
+
+  $('opacityRange').oninput = function () {
+
+    $('opacityText').textContent =
+      this.value + '%';
+  };
+
+  $('opacityRange').onchange = function () {
+
+    if (sel < 0) return;
+
+    checkpoint();
+
+    items[sel].opacity =
+      Number(this.value) / 100;
+
+    done();
+  };
+
+  $('hideText').onchange = function () {
+
+    if (sel < 0) return;
+
+    checkpoint();
+
+    items[sel].hideText = this.checked;
+
+    done();
+  };
+
+  // 半透明設定との互換性
+  $('alpha').onchange = function () {
+
+    if (sel < 0) return;
+
+    checkpoint();
+
+    items[sel].alpha = this.checked;
+
+    items[sel].opacity =
+      this.checked ? 0.5 : 1;
+
+    $('opacityRange').value =
+      this.checked ? 50 : 100;
+
+    $('opacityText').textContent =
+      $('opacityRange').value + '%';
+
+    done();
+  };
+
+  // 家具描画を拡張
+  paint = function (g, selection) {
+
+    drawPlan(g);
+
+    if ($('grid').checked) {
+
+      g.save();
+      g.clip(planPath());
+
+      g.strokeStyle = '#7774';
+      g.lineWidth = 0.5;
+      g.beginPath();
+
+      for (let x = 0; x < 980; x += 10) {
+        g.moveTo(x, 0);
+        g.lineTo(x, 1050);
+      }
+
+      for (let y = 0; y < 1050; y += 10) {
+        g.moveTo(0, y);
+        g.lineTo(980, y);
+      }
+
+      g.stroke();
+      g.restore();
+    }
+
+    items.forEach((o, i) => {
+
+      g.save();
+
+      g.translate(o.x, o.y);
+      g.rotate(o.a * Math.PI / 180);
+
+      const w = o.w;
+      const h = o.h;
+
+      g.beginPath();
+
+      if (o.shape === 'ellipse') {
+
+        g.ellipse(
+          0, 0, w / 2, h / 2,
+          0, 0, Math.PI * 2
+        );
+
+      } else {
+
+        g.rect(-w / 2, -h / 2, w, h);
+      }
+
+      g.fillStyle = o.color;
+
+      g.globalAlpha =
+        o.opacity ?? (o.alpha ? 0.5 : 1);
+
+      g.fill();
+
+      g.globalAlpha = 1;
+
+      if (!o.area || (selection && i === sel)) {
+
+        g.strokeStyle =
+          selection && i === sel
+          ? '#006aff'
+          : '#333';
+
+        g.lineWidth =
+          selection && i === sel ? 4 : 1;
+
+        g.stroke();
+      }
+
+      g.clip();
+
+      if (!o.hideText && !o.area) {
+
+        g.fillStyle = '#111';
+        g.font = 'bold 15px sans-serif';
+        g.textAlign = 'center';
+
+        if ($('names').checked) {
+
+          g.fillText(
+            o.n, 0, -3,
+            Math.max(1, w - 4)
+          );
+        }
+
+        if ($('dims').checked) {
+
+          g.fillText(
+            o.w + '×' + o.h,
+            0, 15,
+            Math.max(1, w - 4)
+          );
+        }
+      }
+
+      g.restore();
+    });
+  };
+
+  // 家具追加時にキーボードを自動表示しない
+  window.add = function () {
+
+    checkpoint();
+
+    items.push({
+      n: '家具',
+      w: 100,
+      h: 60,
+      a: 0,
+
+      x: view[0] + view[2] / 2,
+      y: view[1] + view[3] / 2,
+
+      shape: 'rect',
+      color: '#d6b58a',
+      alpha: true
+    });
+
+    sel = items.length - 1;
+
+    done();
+  };
+
+  // 画面サイズの変化に合わせて再描画
+  const observer = new ResizeObserver(() => {
+    draw();
+  });
+
+  observer.observe($('c'));
+
+  window.addEventListener('resize', draw);
+
+  refresh();
+
+})();
+</script>
+<style>
+#room3d {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: #edf1f5;
+  display: none;
+  flex-direction: column;
+  touch-action: none;
+  font-family: sans-serif;
+}
+#room3d.open {
+  display: flex;
+}
+#room3d header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px;
+  background: white;
+}
+#room3d button {
+  font-size: 14px;
+  min-height: 38px;
+  padding: 6px 10px;
+  margin: 2px;
+  border: 1px solid #bbc4cd;
+  border-radius: 8px;
+  background: white;
+  touch-action: manipulation;
+}
+#room3dCanvas {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+#room3dCanvas canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+#room3dControls {
+  padding: 5px;
+  padding-bottom: calc(5px + env(safe-area-inset-bottom));
+  background: white;
+  text-align: center;
+}
+#room3dControls button {
+  min-width: 55px;
+}
+#room3dStatus {
+  font-size: 12px;
+  color: #666;
+  padding: 4px;
+}
+#openRoom3d {
+  background: #253b56;
+  color: white;
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+</style>
+
+<div id="room3d">
+
+  <header>
+    <button onclick="closeRoom3d()">
+      ← 2D編集
+    </button>
+
+    <strong>3D内覧</strong>
+
+    <button onclick="resetRoom3d()">
+      リセット
+    </button>
+  </header>
+
+  <div id="room3dCanvas"></div>
+
+  <div id="room3dControls">
+
+    <div id="room3dStatus">
+      スワイプで周囲を見渡す
+    </div>
+
+    <div>
+      <button onclick="setRoomView(false)">
+        室内視点
+      </button>
+
+      <button onclick="setRoomView(true)">
+        俯瞰視点
+      </button>
+
+      <button onclick="setCeilingHeight()">
+        天井高
+      </button>
+    </div>
+
+    <div>
+      <button onclick="walkRoom3d(0,1)">
+        ↑
+      </button>
+    </div>
+
+    <div>
+      <button onclick="walkRoom3d(-1,0)">
+        ←
+      </button>
+
+      <button onclick="walkRoom3d(0,-1)">
+        ↓
+      </button>
+
+      <button onclick="walkRoom3d(1,0)">
+        →
+      </button>
+    </div>
+
+    <div>
+      <button onclick="setEyeHeight(170)">
+        立つ
+      </button>
+
+      <button onclick="setEyeHeight(110)">
+        座る
+      </button>
+
+      <button onclick="setEyeHeight(85)">
+        床座り
+      </button>
+    </div>
+
+  </div>
+</div>
+
+<script>
+(function(){
+
+const el = id => document.getElementById(id);
+
+let THREE3;
+let renderer3;
+let scene3;
+let camera3;
+let walls3;
+let ceilings3;
+
+let roomActive = false;
+let roomLoading = false;
+let overhead = false;
+
+let ceilingHeight = 240;
+
+let playerX = 5.2;
+let playerZ = 7.2;
+let eyeHeight = 1.7;
+
+let yaw = 0;
+let pitch = 0;
+
+const furnitureHeights = {
+  'ベッド':45,
+  'ソファ':80,
+  'ローテーブル':35,
+  'ダイニングテーブル':72,
+  '椅子':80,
+  'デスク':72,
+  'テレビ':45,
+  'テレビ台':40,
+  '冷蔵庫':150,
+  '本棚':120,
+  'フィギュアケース':180,
+  '収納棚':90,
+  'サンドバッグ':170,
+  'カーペット':1,
+  'その他':100
+};
+
+try {
+  ceilingHeight =
+    Number(localStorage.getItem('room-ceiling')) || 240;
+} catch(e){}
+
+const openButton = document.createElement('button');
+
+openButton.id = 'openRoom3d';
+openButton.textContent = '3D内覧';
+openButton.onclick = openRoom3d;
+
+const header = document.querySelector('header');
+
+if(header){
+  header.appendChild(openButton);
+}else{
+  document.body.prepend(openButton);
+}
+
+function getFurnitureKind(o){
+
+  if(o.kind && o.kind !== '自動'){
+    return o.kind;
+  }
+
+  const name = String(o.n || '');
+
+  const keys = Object.keys(furnitureHeights)
+    .sort((a,b)=>b.length-a.length);
+
+  for(const key of keys){
+    if(name.includes(key)){
+      return key;
+    }
+  }
+
+  if(/パソコン|机/.test(name)){
+    return 'デスク';
+  }
+
+  if(/棚|収納/.test(name)){
+    return '収納棚';
+  }
+
+  if(/テーブル/.test(name)){
+    return 'ダイニングテーブル';
+  }
+
+  return 'その他';
+}
+
+async function openRoom3d(){
+
+  if(roomLoading)return;
+
+  roomActive = true;
+
+  el('room3d').classList.add('open');
+
+  el('room3dStatus').textContent =
+    '3D読み込み中…';
+
+  try{
+
+    if(!THREE3){
+
+      roomLoading = true;
+
+      THREE3 = await import(
+        'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js'
+      );
+
+    }
+
+    if(!roomActive)return;
+
+    buildRoom3d();
+
+    el('room3dStatus').textContent =
+      'スワイプで見渡す／矢印で移動';
+
+  }catch(e){
+
+    console.error(e);
+
+    el('room3dStatus').textContent =
+      '3Dを起動できません。通信環境を確認してください。';
+
+  }finally{
+
+    roomLoading = false;
+
+  }
+}
+
+window.closeRoom3d = function(){
+
+  roomActive = false;
+
+  el('room3d').classList.remove('open');
+
+};
+
+function makeBox(
+  parent,x,y,z,w,h,d,color,
+  opacity=1,round=false
+){
+
+  const geometry = round
+    ? new THREE3.CylinderGeometry(
+        0.5,0.5,h,40
+      )
+    : new THREE3.BoxGeometry(w,h,d);
+
+  const material =
+    new THREE3.MeshStandardMaterial({
+      color:color,
+      transparent:opacity<1,
+      opacity:opacity,
+      depthWrite:opacity>=1
+    });
+
+  const mesh =
+    new THREE3.Mesh(geometry,material);
+
+  if(round){
+    mesh.scale.set(w,1,d);
+  }
+
+  mesh.position.set(x,y,z);
+
+  parent.add(mesh);
+
+  return mesh;
+
+}
+
+function makeFloor(points,color){
+
+  const shape = new THREE3.Shape();
+
+  points.forEach(([x,z],i)=>{
+
+    if(i===0){
+      shape.moveTo(x/100,-z/100);
+    }else{
+      shape.lineTo(x/100,-z/100);
+    }
+
+  });
+
+  shape.closePath();
+
+  const geometry =
+    new THREE3.ShapeGeometry(shape);
+
+  const material =
+    new THREE3.MeshStandardMaterial({
+      color:color,
+      side:THREE3.DoubleSide
+    });
+
+  const mesh =
+    new THREE3.Mesh(geometry,material);
+
+  mesh.rotation.x = -Math.PI/2;
+
+  scene3.add(mesh);
+
+  const top = mesh.clone();
+
+  top.position.y = ceilingHeight/100;
+
+  ceilings3.add(top);
+
+}
+
+const openings3 = [
+
+  [270,580,270,790,'door'],
+  [280,580,280,790,'door'],
+
+  [380,480,380,550,'door'],
+  [390,480,390,550,'door'],
+
+  [305,470,370,470,'door'],
+  [305,480,370,480,'door'],
+
+  [725,600,725,675,'door'],
+  [735,610,735,675,'door'],
+
+  [780,600,845,600,'door'],
+  [780,610,845,610,'door'],
+
+  [875,675,875,735,'door'],
+  [865,675,865,735,'door'],
+
+  [755,880,830,880,'door'],
+  [390,960,390,1035,'door'],
+
+  [145,100,295,100,'window'],
+  [460,190,620,190,'window'],
+  [80,950,230,950,'window'],
+  [435,1040,625,1040,'window'],
+
+  [470,560,620,560,'window'],
+  [470,570,620,570,'window']
+
+];
+
+function makeWall(x,z,X,Z){
+
+  const horizontal = z===Z;
+
+  const lo = Math.min(
+    horizontal?x:z,
+    horizontal?X:Z
+  );
+
+  const hi = Math.max(
+    horizontal?x:z,
+    horizontal?X:Z
+  );
+
+  const fixed = horizontal?z:x;
+
+  let cuts = [lo,hi];
+
+  const gaps = openings3
+    .filter(a=>horizontal
+      ? a[1]===fixed && a[3]===fixed
+      : a[0]===fixed && a[2]===fixed
+    )
+    .map(a=>[
+      Math.max(lo,horizontal?a[0]:a[1]),
+      Math.min(hi,horizontal?a[2]:a[3]),
+      a[4]
+    ])
+    .filter(a=>a[1]>a[0]);
+
+  gaps.forEach(a=>{
+    cuts.push(a[0],a[1]);
+  });
+
+  cuts = [...new Set(cuts)]
+    .sort((a,b)=>a-b);
+
+  function part(a,b,bottom,top,color,op=1){
+
+    if(top<=bottom)return;
+
+    const mid = (a+b)/200;
+    const len = (b-a)/100;
+
+    makeBox(
+      walls3,
+      horizontal?mid:fixed/100,
+      (bottom+top)/200,
+      horizontal?fixed/100:mid,
+      horizontal?len:0.08,
+      (top-bottom)/100,
+      horizontal?0.08:len,
+      color,
+      op
+    );
+
+  }
+
+  for(let i=1;i<cuts.length;i++){
+
+    const a = cuts[i-1];
+    const b = cuts[i];
+
+    const gap = gaps.find(
+      g=>g[0]<b && g[1]>a
+    );
+
+    if(!gap){
+
+      part(a,b,0,ceilingHeight,'#f5f0e8');
+
+    }else if(gap[2]==='door'){
+
+      part(a,b,200,ceilingHeight,'#f5f0e8');
+
+    }else{
+
+      part(a,b,0,80,'#f5f0e8');
+
+      part(a,b,80,200,'#9dc6df',0.28);
+
+      part(a,b,200,ceilingHeight,'#f5f0e8');
+
+    }
+
+  }
+
+}
+
+function makeRoom(points,color){
+
+  makeFloor(points,color);
+
+  points.forEach((p,i)=>{
+
+    const q = points[(i+1)%points.length];
+
+    makeWall(p[0],p[1],q[0],q[1]);
+
+  });
+
+}
+
+function buildRoom3d(){
+
+  if(renderer3){
+
+    scene3.traverse(o=>{
+
+      if(o.geometry)o.geometry.dispose();
+
+      if(o.material)o.material.dispose();
+
+    });
+
+    renderer3.dispose();
+
+    renderer3.domElement.remove();
+
+  }
+
+  scene3 = new THREE3.Scene();
+
+  scene3.background =
+    new THREE3.Color('#dce7ef');
+
+  camera3 =
+    new THREE3.PerspectiveCamera(
+      70,1,0.025,100
+    );
+
+  renderer3 =
+    new THREE3.WebGLRenderer({
+      antialias:true
+    });
+
+  renderer3.setPixelRatio(
+    Math.min(devicePixelRatio,2)
+  );
+
+  el('room3dCanvas')
+    .appendChild(renderer3.domElement);
+
+  const ambient =
+    new THREE3.HemisphereLight(
+      0xffffff,0x777777,2.1
+    );
+
+  scene3.add(ambient);
+
+  const light =
+    new THREE3.DirectionalLight(
+      0xffffff,2
+    );
+
+  light.position.set(4,8,3);
+
+  scene3.add(light);
+
+  walls3 = new THREE3.Group();
+  ceilings3 = new THREE3.Group();
+
+  scene3.add(walls3,ceilings3);
+
+  // 既存の間取りデータを使用
+
+  rooms.forEach(([n,x,z,w,d,col])=>{
+
+    makeRoom([
+      [x,z],
+      [x+w,z],
+      [x+w,z+d],
+      [x,z+d]
+    ],col);
+
+  });
+
+  makeRoom(ldk,'#e4c9a5');
+
+  if(typeof balconies!=='undefined'){
+
+    balconies.forEach(p=>{
+
+      makeFloor(p,'#c4c4c4');
+
+    });
+
+  }
+
+  // キッチン
+
+  makeBox(
+    scene3,
+    6.9,0.43,9.2,
+    0.7,0.86,2.4,
+    '#aeb8bb'
+  );
+
+  makeBox(
+    scene3,
+    6.9,0.87,8.45,
+    0.5,0.04,0.7,
+    '#647c85'
+  );
+
+  makeBox(
+    scene3,
+    6.9,0.87,9.93,
+    0.5,0.04,0.65,
+    '#333333'
+  );
+
+  // 浴槽
+
+  makeBox(
+    scene3,
+    8.675,0.3,2.825,
+    1.55,0.6,0.85,
+    '#e9edf0'
+  );
+
+  // 洗面台
+
+  makeBox(
+    scene3,
+    9.25,0.43,5.6,
+    0.5,0.86,0.6,
+    '#eeeeee'
+  );
+
+  // トイレ
+
+  makeBox(
+    scene3,
+    9.2,0.23,6.525,
+    0.4,0.46,0.65,
+    '#eeeeee'
+  );
+
+  // 2D家具データを立体化
+
+  items.forEach((o,i)=>{
+
+    makeFurniture(o,i);
+
+  });
+
+  setupRoomTouch();
+
+  renderRoom3d();
+
+}
+
+function makeFurniture(o,i){
+
+  const group = new THREE3.Group();
+
+  group.position.set(
+    o.x/100,0,o.y/100
+  );
+
+  group.rotation.y =
+    -(o.a||0)*Math.PI/180;
+
+  scene3.add(group);
+
+  const w = o.w/100;
+  const d = o.h/100;
+
+  const kind = getFurnitureKind(o);
+
+  const h = (
+    o.height3 ||
+    furnitureHeights[kind] ||
+    100
+  )/100;
+
+  const col = o.color || '#c9b59d';
+
+  const box = (
+    x,y,z,W,H,D,
+    color=col,
+    round=false,
+    opacity=1
+  )=>makeBox(
+    group,x,y,z,W,H,D,
+    color,opacity,round
+  );
+
+  // 色付き空間エリア
+
+  if(o.area){
+
+    box(
+      0,0.004+i*0.0001,0,
+      w,0.005,d,
+      col,false,
+      o.opacity??0.35
+    );
+
+    return;
+
+  }
+
+  // ソファ
+
+  if(kind==='ソファ'){
+
+    box(
+      0,h*0.25,0,
+      w,h*0.5,d
+    );
+
+    box(
+      0,h*0.72,-d*0.38,
+      w,h*0.56,d*0.24
+    );
+
+    for(const x of [-w*0.44,w*0.44]){
+
+      box(
+        x,h*0.38,0,
+        w*0.12,h*0.76,d
+      );
+
+    }
+
+    return;
+
+  }
+
+  // ベッド
+
+  if(kind==='ベッド'){
+
+    box(
+      0,h*0.2,0,
+      w,h*0.4,d,
+      '#9a7959'
+    );
+
+    box(
+      0,h*0.7,0,
+      w,h*0.6,d
+    );
+
+    box(
+      0,h*0.95,-d*0.35,
+      w*0.7,h*0.1,d*0.22,
+      '#ffffff'
+    );
+
+    return;
+
+  }
+
+  // テーブル・デスク・椅子
+
+  if([
+    'ローテーブル',
+    'ダイニングテーブル',
+    'デスク',
+    '椅子'
+  ].includes(kind)){
+
+    const seat =
+      kind==='椅子'?h*0.55:h;
+
+    const t = Math.min(
+      0.06,seat*0.15
+    );
+
+    box(
+      0,seat-t/2,0,
+      w,t,d,
+      col,
+      o.shape==='ellipse'
+    );
+
+    for(const x of [-w*0.36,w*0.36]){
+
+      for(const z of [-d*0.36,d*0.36]){
+
+        box(
+          x,(seat-t)/2,z,
+          0.045,seat-t,0.045,
+          '#765b45'
+        );
+
+      }
+
+    }
+
+    if(kind==='椅子'){
+
+      box(
+        0,(h+seat)/2,-d*0.43,
+        w,h-seat,0.05
+      );
+
+    }
+
+    return;
+
+  }
+
+  // テレビ
+
+  if(kind==='テレビ'){
+
+    box(
+      0,h*0.55,0,
+      w,h*0.9,Math.min(d,0.08),
+      '#20242a'
+    );
+
+    box(
+      0,0.025,0,
+      w*0.5,0.05,d,
+      '#333333'
+    );
+
+    return;
+
+  }
+
+  // 本棚・収納棚・フィギュアケース
+
+  if([
+    '本棚',
+    '収納棚',
+    'フィギュアケース'
+  ].includes(kind)){
+
+    for(const x of [-w*0.47,w*0.47]){
+
+      box(
+        x,h/2,0,
+        w*0.06,h,d
+      );
+
+    }
+
+    box(
+      0,h/2,-d*0.47,
+      w,h,d*0.06
+    );
+
+    for(let j=0;j<=4;j++){
+
+      box(
+        0,0.015+j*(h-0.03)/4,0,
+        w,0.03,d
+      );
+
+    }
+
+    if(kind==='フィギュアケース'){
+
+      box(
+        0,h/2,d*0.47,
+        w,h,0.012,
+        '#b7e3ef',
+        false,0.18
+      );
+
+    }
+
+    return;
+
+  }
+
+  // 冷蔵庫
+
+  if(kind==='冷蔵庫'){
+
+    box(
+      0,h/2,0,
+      w,h,d
+    );
+
+    box(
+      w*0.35,h*0.65,d/2,
+      0.025,h*0.25,0.025,
+      '#777777'
+    );
+
+    return;
+
+  }
+
+  // その他の家具
+
+  box(
+    0,h/2,0,
+    w,h,d,
+    col,
+    o.shape==='ellipse' ||
+    kind==='サンドバッグ'
+  );
+
+}
+
+function setupRoomTouch(){
+
+  const canvas = renderer3.domElement;
+
+  let last = null;
+
+  canvas.addEventListener(
+    'pointerdown',e=>{
+
+      canvas.setPointerCapture(e.pointerId);
+
+      last = [e.clientX,e.clientY];
+
+    }
+  );
+
+  canvas.addEventListener(
+    'pointermove',e=>{
+
+      if(!last)return;
+
+      yaw -= (e.clientX-last[0])*0.008;
+
+      pitch -= (e.clientY-last[1])*0.006;
+
+      pitch = Math.max(
+        -1.35,
+        Math.min(1.35,pitch)
+      );
+
+      last = [e.clientX,e.clientY];
+
+      renderRoom3d();
+
+    }
+  );
+
+  canvas.addEventListener(
+    'pointerup',()=>last=null
+  );
+
+  canvas.addEventListener(
+    'pointercancel',()=>last=null
+  );
+
+}
+
+function renderRoom3d(){
+
+  if(!roomActive || !renderer3)return;
+
+  const rect =
+    el('room3dCanvas')
+      .getBoundingClientRect();
+
+  if(!rect.width || !rect.height)return;
+
+  renderer3.setSize(
+    rect.width,rect.height,false
+  );
+
+  camera3.aspect =
+    rect.width/rect.height;
+
+  camera3.updateProjectionMatrix();
+
+  ceilings3.visible = !overhead;
+
+  walls3.children.forEach(m=>{
+
+    m.visible = !overhead ||
+      m.geometry.parameters.height<0.9;
+
+  });
+
+  if(overhead){
+
+    camera3.position.set(
+      4.9+Math.sin(yaw)*10,
+      12,
+      5.25+Math.cos(yaw)*10
+    );
+
+    camera3.lookAt(4.9,0,5.25);
+
+  }else{
+
+    camera3.position.set(
+      playerX,eyeHeight,playerZ
+    );
+
+    camera3.lookAt(
+      playerX+
+        Math.sin(yaw)*Math.cos(pitch),
+
+      eyeHeight+
+        Math.sin(pitch),
+
+      playerZ+
+        Math.cos(yaw)*Math.cos(pitch)
+    );
+
+  }
+
+  renderer3.render(scene3,camera3);
+
+}
+
+window.setRoomView = function(value){
+
+  overhead = value;
+
+  renderRoom3d();
+
+};
+
+window.resetRoom3d = function(){
+
+  playerX = 5.2;
+  playerZ = 7.2;
+
+  yaw = 0;
+  pitch = 0;
+
+  renderRoom3d();
+
+};
+
+window.setEyeHeight = function(value){
+
+  eyeHeight = value/100;
+
+  overhead = false;
+
+  renderRoom3d();
+
+};
+
+window.walkRoom3d = function(x,z){
+
+  overhead = false;
+
+  playerX += (
+    Math.cos(yaw)*x+
+    Math.sin(yaw)*z
+  )*0.25;
+
+  playerZ += (
+    -Math.sin(yaw)*x+
+    Math.cos(yaw)*z
+  )*0.25;
+
+  playerX = Math.max(
+    0.1,Math.min(9.7,playerX)
+  );
+
+  playerZ = Math.max(
+    0.1,Math.min(10.4,playerZ)
+  );
+
+  renderRoom3d();
+
+};
+
+window.setCeilingHeight = function(){
+
+  const value = prompt(
+    '天井高をcmで入力',
+    ceilingHeight
+  );
+
+  if(value===null)return;
+
+  ceilingHeight = Math.max(
+    210,
+    Math.min(400,Number(value)||240)
+  );
+
+  try{
+
+    localStorage.setItem(
+      'room-ceiling',
+      ceilingHeight
+    );
+
+  }catch(e){}
+
+  if(THREE3 && roomActive){
+
+    buildRoom3d();
+
+  }
+
+};
+
+new ResizeObserver(
+  renderRoom3d
+).observe(el('room3dCanvas'));
+
+})();
+</script>
+</body>
+</html>
