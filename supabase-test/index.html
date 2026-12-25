@@ -3,7 +3,7 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f1f5f4;color:#172e29;font:16px system-ui,-apple-system,sans-serif}main{max-width:650px;margin:auto;padding:24px 16px 48px}h1{font-size:25px;margin:0 0 8px}h2{font-size:18px}p{line-height:1.6}section{background:white;border:1px solid #dce6e1;border-radius:16px;padding:18px;margin:16px 0}label{display:block;margin:12px 0 5px}input,button{font:inherit;border-radius:10px;padding:12px;width:100%;min-height:48px}input{border:1px solid #aabbb4}button{border:0;background:#176c50;color:white;font-weight:700;margin-top:10px}button.secondary{background:#e5efeb;color:#164d3a}button:disabled{opacity:.5}small{color:#51665e}li{padding:10px 0;border-bottom:1px solid #eee;overflow-wrap:anywhere;white-space:pre-wrap}.ok{color:#127049}.bad{color:#aa2737}.skip{color:#796319}#status{font-weight:700}ol{padding-left:24px}
 </style></head><body><main>
-<h1>Supabase 接続テスト</h1><small>V.1.0.0 · shared-database</small>
+<h1>Supabase 接続テスト</h1><small>V.1.0.1 · shared-database</small>
 <p>クロエコ本体とは独立した検証用ページです。テストデータだけを作成し、終了時に削除します。</p>
 <section><h2>1. ログイン</h2><p id="status">未ログイン</p>
 <form id="login"><label for="email">メールアドレス</label><input id="email" type="email" autocomplete="username" required><label for="password">パスワード</label><input id="password" type="password" autocomplete="current-password" required><button>ログイン</button></form>
@@ -45,11 +45,18 @@ async function asset(bucket,prefix){
  const bytes=Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWZkAAAAASUVORK5CYII='),c=>c.charCodeAt(0));
  let created=false;
  try{
- check(await db.storage.from(bucket).upload(path,new Blob([bytes],{type:'image/png'}),{contentType:'image/png',upsert:false}));created=true;
+ check(await db.storage.from(bucket).upload(path,new Blob([bytes],{type:'image/png'}),{contentType:'image/png',cacheControl:'0',upsert:false}));created=true;
  const blob=check(await db.storage.from(bucket).download(path));const got=new Uint8Array(await blob.arrayBuffer());assert(got.length===bytes.length&&got.every((v,i)=>v===bytes[i]),'画像データ不一致');
- const denied=await guest.storage.from(bucket).download(path);assert(!!denied.error,'未ログインでも画像を取得できました');
- check(await db.storage.from(bucket).remove([path]));
- const missing=await db.storage.from(bucket).download(path);assert(!!missing.error,'削除後も取得できます');created=false;
+ const endpoint=url+'/storage/v1/object/authenticated/'+bucket+'/'+path.split('/').map(encodeURIComponent).join('/');
+ const denied=await fetch(endpoint+'?cacheNonce='+crypto.randomUUID(),{cache:'no-store',headers:{apikey:key}});assert([400,401,403,404].includes(denied.status),'匿名アクセスの応答: '+denied.status);
+ const removed=check(await db.storage.from(bucket).remove([path]));
+ assert(removed.some(o=>o.name===path),'削除対象の確認ができません');
+ const filename=path.split('/').pop();
+ const remaining=check(await db.storage.from(bucket).list(prefix,{search:filename,limit:100}));
+ assert(!remaining.some(o=>o.name===filename),'削除後もStorage一覧に存在します');created=false;
+ const session=check(await db.auth.getSession()).session;assert(session,'セッションなし');
+ const missing=await fetch(endpoint+'?cacheNonce='+crypto.randomUUID(),{cache:'no-store',headers:{apikey:key,Authorization:'Bearer '+session.access_token}});
+ assert([400,404].includes(missing.status),'一覧では削除済みですが再取得の応答: '+missing.status);
  }finally{if(created){const r=await db.storage.from(bucket).remove([path]);if(r.error)report('画像の後片付け','bad',path+' '+message(r.error));}}
 }
 $('run').onclick=()=>action(async()=>{
