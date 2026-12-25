@@ -47,3 +47,23 @@ POST admin-users / success:true が成功。
 
 ## 再開手順
 新しいチャットではこの文書と対象の現行ソースを最初に読む。GitHubの最新コミットを確認してから変更する。Supabaseの稼働設定は別途確認し、GitHub保存だけで反映されたとみなさない。既に合格したテストは変更の影響がある場合に再実行する。未検証項目を合格扱いしない。変更後はこの文書も更新する。
+
+## 2026-12-25 設定収集完了（追記：上記の未取得記述を更新）
+13 CSVの原本を受領し、件数を確認。GitHubの参照用スナップショット13ファイルの存在を確認。
+保存先: supabase/snapshots/2026-12-25/
+- rls-policies.sql (af540e013e8dfce642bd32f3ee0306ed38dde388)
+- table-columns.sql (d734740f9a0c10fa682cd6c20a708a2d70222dbd)
+- constraints.sql (a6400926988a817d081ba00411466c6192309a71)
+- functions.sql (b263c519297625d1de786f44d88d70348a39bcb6)
+- private-table-columns.sql (8beae3ff97ae5ded9a009e30f44f41aa10245693)
+- private-constraints.sql (757cc2f858d59fd43d34360ac98fd6665e6c7fec)
+- triggers.sql (e58c201dc88d2d0f79a66b270ae2abce96efde89)
+- indexes.sql (4d3e4508568b5a00d9394a7faf010dad83ef6fdc)
+- table-grants.sql (610e2c07b0dad19c0ff2b19ae1594055f6fcdbee)
+- function-schema-acl.csv (74f1b8146fbe070c984c3489915137b593d8e7c7)
+- rls-status.csv (daf4f8a1b6a0a7134e42147611f02b55efaeea69)
+- event-triggers.csv (aba122dd7fe7d051ec738f4b1edc2779b9e7ffb3)
+- storage-buckets.csv (f9ffe548e36fecf694fa353e1edce68c94f6d907)
+原本件数: RLS 26、public列44、public制約17、関数10、private列7、private制約3、トリガー11、インデックス12、テーブル権限100、関数・スキーマACL12、RLS状態18、イベントトリガー7、バケット3。
+SQLへの変換は完全一致の機械照合未完了。復元用マイグレーションとして実行禁止。実データ、画像、Auth設定、デフォルト権限、カラム権限、秘密情報は含まない。復元試験未実施。
+次のセキュリティ確認: 既存JWTの停止後アクセス、アプリ間分離、共有データの非公開の意味（現状authenticated全員にSELECT許可）、削除連動、API直接呼び出し。実運用の変更はテスト結果と仕様確認後に行う。
