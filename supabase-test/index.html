@@ -3,13 +3,13 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f1f5f4;color:#172e29;font:16px system-ui,-apple-system,sans-serif}main{max-width:650px;margin:auto;padding:24px 16px 48px}h1{font-size:25px;margin:0 0 8px}h2{font-size:18px}p{line-height:1.6}section{background:white;border:1px solid #dce6e1;border-radius:16px;padding:18px;margin:16px 0}label{display:block;margin:12px 0 5px}input,button{font:inherit;border-radius:10px;padding:12px;width:100%;min-height:48px}input{border:1px solid #aabbb4}button{border:0;background:#176c50;color:white;font-weight:700;margin-top:10px}button.secondary{background:#e5efeb;color:#164d3a}button:disabled{opacity:.5}small{color:#51665e}li{padding:10px 0;border-bottom:1px solid #eee;overflow-wrap:anywhere;white-space:pre-wrap}.ok{color:#127049}.bad{color:#aa2737}.skip{color:#796319}#status{font-weight:700}ol{padding-left:24px}
 </style></head><body><main>
-<h1>Supabase 接続テスト</h1><small>V.1.0.2 · shared-database</small>
+<h1>Supabase 接続テスト</h1><small>V.1.0.3 · shared-database</small>
 <p>クロエコ本体とは独立した検証用ページです。テストデータだけを作成し、終了時に削除します。</p>
-<section><h2>1. ログイン</h2><p id="status">未ログイン</p>
-<form id="login"><label for="email">メールアドレス</label><input id="email" type="email" autocomplete="username" required><label for="password">パスワード</label><input id="password" type="password" autocomplete="current-password" required><button>ログイン</button></form>
+<section><h2>1. ログイン</h2><p id="status" aria-live="polite">読み込み中…</p><p id="loginerror" class="bad" aria-live="polite"></p>
+<form id="login" onsubmit="return false"><label for="email">メールアドレス</label><input id="email" type="email" autocomplete="username" required><label for="password">パスワード</label><input id="password" type="password" autocomplete="current-password" required><button>ログイン</button></form>
 <button id="logout" class="secondary" disabled>ログアウト</button><small>このページはログイン状態を永続保存しません。パスワードをコードやログに記録しません。</small></section>
 <section><h2>2. 自動テスト</h2><button id="anon">未ログインのアクセス制限を確認</button><button id="run" disabled>ログイン後のテストを実行</button><p><small>DBの読み書き、アプリ共通データ、画像の保存・取得・削除を検証します。実際の別アカウントとの分離確認は別途必要です。</small></p><ol id="results" aria-live="polite"></ol></section>
-<section><h2>3. 2アカウント権限テスト</h2><p>一般ユーザーでログインした状態で、管理者のアカウントを以下に入力してください。2つのセッションを独立して検証します。検証用のデータと画像は終了時に削除します。</p><form id="pair"><label for="adminemail">管理者メールアドレス</label><input id="adminemail" type="email" autocomplete="username" required><label for="adminpassword">管理者パスワード</label><input id="adminpassword" type="password" autocomplete="current-password" required><button id="pairrun" disabled>2アカウントの権限テストを実行</button></form></section>
+<section><h2>3. 2アカウント権限テスト</h2><p>一般ユーザーでログインした状態で、管理者のアカウントを以下に入力してください。2つのセッションを独立して検証します。検証用のデータと画像は終了時に削除します。</p><form id="pair" onsubmit="return false"><label for="adminemail">管理者メールアドレス</label><input id="adminemail" type="email" autocomplete="username" required><label for="adminpassword">管理者パスワード</label><input id="adminpassword" type="password" autocomplete="current-password" required><button id="pairrun" disabled>2アカウントの権限テストを実行</button></form></section>
 </main><script type="module">
 import {createClient} from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 const url='https://lpmafpgzugawvtrevwxq.supabase.co';
@@ -25,7 +25,7 @@ function message(e){return String(e?.message||e).slice(0,300);}
 async function test(name,fn){try{await fn();report(name,'ok');}catch(e){report(name,'bad',message(e));}}
 function sync(){for(const b of document.querySelectorAll('button'))b.disabled=busy; $('run').disabled=busy||!user;$('pairrun').disabled=busy||!user;$('logout').disabled=busy||!user;$('login').querySelector('button').disabled=busy||!!user;$('status').textContent=user?'ログイン済み':'未ログイン';}
 async function action(fn){if(busy)return;busy=true;sync();try{await fn();}catch(e){report('処理','bad',message(e));}finally{busy=false;sync();}}
-$('login').onsubmit=e=>{e.preventDefault();action(async()=>{try{const d=check(await db.auth.signInWithPassword({email:$('email').value,password:$('password').value}));user=d.user;report('ログイン・接続','ok');}finally{$('password').value='';}});};
+$('login').onsubmit=e=>{e.preventDefault();action(async()=>{try{$('loginerror').textContent='';const d=check(await db.auth.signInWithPassword({email:$('email').value.trim(),password:$('password').value}));user=d.user;report('ログイン・接続','ok');}catch(e){$('loginerror').textContent='ログイン失敗：'+message(e);throw e;}finally{$('password').value='';}});};
 $('logout').onclick=()=>action(async()=>{check(await db.auth.signOut({scope:'local'}));user=null;report('ログアウト','ok');});
 $('anon').onclick=()=>action(async()=>{for(const t of ['apps','profiles','app_members','shared_data','app_data','user_data'])await test('未ログイン：'+t,async()=>{const r=await guest.from(t).select('*').limit(1);assert(r.error?.code==='42501'||(!r.error&&r.data.length===0),r.error?message(r.error):'データが見えています');});});
 async function crud(table,fields){
@@ -138,6 +138,6 @@ $('pair').onsubmit=e=>{e.preventDefault();action(async()=>{
   try{await admin.auth.signOut({scope:'local'});}catch{}
   $('results').scrollIntoView({block:'start',behavior:'smooth'});
  }
-});
+});};
 sync();
 </script></body></html>
