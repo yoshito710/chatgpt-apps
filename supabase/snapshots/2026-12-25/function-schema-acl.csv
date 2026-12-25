@@ -1,0 +1,13 @@
+object_type,schema_name,object_name,permissions
+function,private,"app_setting(target_app uuid, setting_name text)","{postgres=X/postgres,anon=X/postgres,authenticated=X/postgres}"
+function,private,"app_setting_by_slug(target_slug text, setting_name text)","{postgres=X/postgres,anon=X/postgres,authenticated=X/postgres}"
+function,private,"asset_is_public(target_id uuid, target_bucket text, target_name text)","{postgres=X/postgres,anon=X/postgres,authenticated=X/postgres}"
+function,private,is_platform_admin(),"{postgres=X/postgres,authenticated=X/postgres}"
+function,public,admin_app_stats(),"{postgres=X/postgres,authenticated=X/postgres}"
+function,public,admin_check(),"{postgres=X/postgres,authenticated=X/postgres}"
+function,public,admin_dashboard(),"{postgres=X/postgres,authenticated=X/postgres}"
+function,public,admin_list_users(),"{postgres=X/postgres,authenticated=X/postgres}"
+function,public,rls_auto_enable(),null
+function,public,"set_asset_visibility(target_bucket text, target_name text, make_public boolean)","{postgres=X/postgres,authenticated=X/postgres}"
+schema,private,private,"{postgres=UC/postgres,authenticated=U/postgres,anon=U/postgres}"
+schema,public,public,"{pg_database_owner=UC/pg_database_owner,=U/pg_database_owner,postgres=U/pg_database_owner,anon=U/pg_database_owner,authenticated=U/pg_database_owner,service_role=U/pg_database_owner}"
