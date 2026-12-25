@@ -1,0 +1,14 @@
+-- Reference only: all 12 indexes are backed by PRIMARY KEY or UNIQUE constraints.
+-- Do not recreate separately when restoring constraints.
+-- CREATE UNIQUE INDEX asset_visibility_pkey ON private.asset_visibility USING btree (object_id);
+-- CREATE UNIQUE INDEX platform_admins_pkey ON private.platform_admins USING btree (user_id);
+-- CREATE UNIQUE INDEX app_data_app_id_category_data_key_key ON public.app_data USING btree (app_id, category, data_key);
+-- CREATE UNIQUE INDEX app_data_pkey ON public.app_data USING btree (id);
+-- CREATE UNIQUE INDEX app_members_pkey ON public.app_members USING btree (app_id, user_id);
+-- CREATE UNIQUE INDEX apps_pkey ON public.apps USING btree (id);
+-- CREATE UNIQUE INDEX apps_slug_key ON public.apps USING btree (slug);
+-- CREATE UNIQUE INDEX profiles_pkey ON public.profiles USING btree (id);
+-- CREATE UNIQUE INDEX shared_data_category_data_key_key ON public.shared_data USING btree (category, data_key);
+-- CREATE UNIQUE INDEX shared_data_pkey ON public.shared_data USING btree (id);
+-- CREATE UNIQUE INDEX user_data_app_id_user_id_category_data_key_key ON public.user_data USING btree (app_id, user_id, category, data_key);
+-- CREATE UNIQUE INDEX user_data_pkey ON public.user_data USING btree (id);
