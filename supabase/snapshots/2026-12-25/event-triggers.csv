@@ -1,0 +1,8 @@
+trigger_name,event_type,enabled,event_tags,function_name
+ensure_rls,ddl_command_end,O,"[""CREATE TABLE"",""CREATE TABLE AS"",""SELECT INTO""]",rls_auto_enable()
+issue_graphql_placeholder,sql_drop,O,"[""DROP EXTENSION""]",set_graphql_placeholder()
+issue_pg_cron_access,ddl_command_end,O,"[""CREATE EXTENSION""]",grant_pg_cron_access()
+issue_pg_graphql_access,ddl_command_end,O,"[""CREATE EXTENSION""]",grant_pg_graphql_access()
+issue_pg_net_access,ddl_command_end,O,"[""CREATE EXTENSION"",""ALTER EXTENSION""]",grant_pg_net_access()
+pgrst_ddl_watch,ddl_command_end,O,null,pgrst_ddl_watch()
+pgrst_drop_watch,sql_drop,O,null,pgrst_drop_watch()
