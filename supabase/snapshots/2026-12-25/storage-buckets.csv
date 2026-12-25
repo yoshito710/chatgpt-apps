@@ -1,0 +1,4 @@
+id,name,public,file_size_limit,allowed_mime_types
+app-assets,app-assets,false,null,null
+shared-assets,shared-assets,false,null,null
+user-assets,user-assets,false,null,null
