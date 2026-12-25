@@ -3,18 +3,19 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f1f5f4;color:#172e29;font:16px system-ui,-apple-system,sans-serif}main{max-width:650px;margin:auto;padding:24px 16px 48px}h1{font-size:25px;margin:0 0 8px}h2{font-size:18px}p{line-height:1.6}section{background:white;border:1px solid #dce6e1;border-radius:16px;padding:18px;margin:16px 0}label{display:block;margin:12px 0 5px}input,button{font:inherit;border-radius:10px;padding:12px;width:100%;min-height:48px}input{border:1px solid #aabbb4}button{border:0;background:#176c50;color:white;font-weight:700;margin-top:10px}button.secondary{background:#e5efeb;color:#164d3a}button:disabled{opacity:.5}small{color:#51665e}li{padding:10px 0;border-bottom:1px solid #eee;overflow-wrap:anywhere;white-space:pre-wrap}.ok{color:#127049}.bad{color:#aa2737}.skip{color:#796319}#status{font-weight:700}ol{padding-left:24px}
 </style></head><body><main>
-<h1>Supabase 接続テスト</h1><small>V.1.0.1 · shared-database</small>
+<h1>Supabase 接続テスト</h1><small>V.1.0.2 · shared-database</small>
 <p>クロエコ本体とは独立した検証用ページです。テストデータだけを作成し、終了時に削除します。</p>
 <section><h2>1. ログイン</h2><p id="status">未ログイン</p>
 <form id="login"><label for="email">メールアドレス</label><input id="email" type="email" autocomplete="username" required><label for="password">パスワード</label><input id="password" type="password" autocomplete="current-password" required><button>ログイン</button></form>
 <button id="logout" class="secondary" disabled>ログアウト</button><small>このページはログイン状態を永続保存しません。パスワードをコードやログに記録しません。</small></section>
 <section><h2>2. 自動テスト</h2><button id="anon">未ログインのアクセス制限を確認</button><button id="run" disabled>ログイン後のテストを実行</button><p><small>DBの読み書き、アプリ共通データ、画像の保存・取得・削除を検証します。実際の別アカウントとの分離確認は別途必要です。</small></p><ol id="results" aria-live="polite"></ol></section>
+<section><h2>3. 2アカウント権限テスト</h2><p>一般ユーザーでログインした状態で、管理者のアカウントを以下に入力してください。2つのセッションを独立して検証します。検証用のデータと画像は終了時に削除します。</p><form id="pair"><label for="adminemail">管理者メールアドレス</label><input id="adminemail" type="email" autocomplete="username" required><label for="adminpassword">管理者パスワード</label><input id="adminpassword" type="password" autocomplete="current-password" required><button id="pairrun" disabled>2アカウントの権限テストを実行</button></form></section>
 </main><script type="module">
 import {createClient} from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 const url='https://lpmafpgzugawvtrevwxq.supabase.co';
 const key='sb_publishable_BYkiAdOmb59kKknQrTt6Tg_c7qmVdoB';
 const opts={auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}};
-const db=createClient(url,key,opts), guest=createClient(url,key,opts);
+const db=createClient(url,key,{auth:{...opts.auth,storageKey:'sb-test-primary'}}), guest=createClient(url,key,{auth:{...opts.auth,storageKey:'sb-test-guest'}});
 const $=id=>document.getElementById(id);
 let user=null,busy=false;
 function report(name,state,detail=''){const li=document.createElement('li');li.className=state;li.textContent=({ok:'成功',bad:'失敗',skip:'未確認'}[state])+'：'+name+(detail?' — '+detail:'');$('results').append(li);}
@@ -22,7 +23,7 @@ function check(r){if(r.error)throw r.error;return r.data;}
 function assert(v,msg){if(!v)throw Error(msg);}
 function message(e){return String(e?.message||e).slice(0,300);}
 async function test(name,fn){try{await fn();report(name,'ok');}catch(e){report(name,'bad',message(e));}}
-function sync(){for(const b of document.querySelectorAll('button'))b.disabled=busy; $('run').disabled=busy||!user;$('logout').disabled=busy||!user;$('login').querySelector('button').disabled=busy||!!user;$('status').textContent=user?'ログイン済み':'未ログイン';}
+function sync(){for(const b of document.querySelectorAll('button'))b.disabled=busy; $('run').disabled=busy||!user;$('pairrun').disabled=busy||!user;$('logout').disabled=busy||!user;$('login').querySelector('button').disabled=busy||!!user;$('status').textContent=user?'ログイン済み':'未ログイン';}
 async function action(fn){if(busy)return;busy=true;sync();try{await fn();}catch(e){report('処理','bad',message(e));}finally{busy=false;sync();}}
 $('login').onsubmit=e=>{e.preventDefault();action(async()=>{try{const d=check(await db.auth.signInWithPassword({email:$('email').value,password:$('password').value}));user=d.user;report('ログイン・接続','ok');}finally{$('password').value='';}});};
 $('logout').onclick=()=>action(async()=>{check(await db.auth.signOut({scope:'local'}));user=null;report('ログアウト','ok');});
@@ -72,6 +73,71 @@ $('run').onclick=()=>action(async()=>{
  if(role==='admin')await test('アプリ共通画像：保存・取得・匿名拒否・削除',()=>asset('app-assets','chroecho'));
  report('別ユーザーの個人データ・画像の分離','skip','2つ目の実アカウントで別途検証');
  report('全アプリ共通データ・画像の編集制限','skip','管理画面と一般ユーザーで別途検証');
+});
+function deniedDB(r){assert(r.error?.code==='42501'||(!r.error&&Array.isArray(r.data)&&r.data.length===0),r.error?message(r.error):'権限外の操作が成功しました');}
+function deniedInsert(r){assert(r.error?.code==='42501',r.error?message(r.error):'権限外の登録が成功しました');}
+const testPNG=Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWZkAAAAASUVORK5CYII='),c=>c.charCodeAt(0));
+const png=()=>new Blob([testPNG],{type:'image/png'});
+async function getFile(client,bucket,path){
+ const session=check(await client.auth.getSession()).session;
+ return fetch(url+'/storage/v1/object/authenticated/'+bucket+'/'+path.split('/').map(encodeURIComponent).join('/')+'?cacheNonce='+crypto.randomUUID(),{cache:'no-store',headers:{apikey:key,Authorization:'Bearer '+session.access_token}});
+}
+async function fileDenied(client,bucket,path){const r=await getFile(client,bucket,path);assert([400,401,403,404].includes(r.status),'権限外の画像取得の応答: '+r.status);}
+async function fileExists(client,bucket,path){const r=await getFile(client,bucket,path);assert(r.ok,'所有者の画像が取得できません: '+r.status);const got=new Uint8Array(await r.arrayBuffer());assert(got.length===testPNG.length&&got.every((v,i)=>v===testPNG[i]),'画像が変更されています');}
+function denyStorage(r){assert(r.error&&[400,401,403].includes(Number(r.error.statusCode??r.error.status)),r.error?message(r.error):'権限外の画像保存が成功しました');}
+$('pair').onsubmit=e=>{e.preventDefault();action(async()=>{
+ $('results').replaceChildren();
+ const admin=createClient(url,key,{auth:{...opts.auth,storageKey:'sb-test-secondary'}});
+ const clean=[];
+ const token=crypto.randomUUID(), category='__permission_test__';
+ try{
+  const member=user;assert(member,'一般ユーザーでログインしてください');
+  const a=check(await db.from('apps').select('id').eq('slug','chroecho').single());
+  const mr=check(await db.from('app_members').select('role').eq('app_id',a.id).eq('user_id',member.id).single());
+  assert(mr.role==='member','最初に一般ユーザーでログインしてください');
+  const owner=check(await admin.auth.signInWithPassword({email:$('adminemail').value,password:$('adminpassword').value})).user;
+  assert(owner.id!==member.id,'異なるアカウントを指定してください');
+  const ar=check(await admin.from('app_members').select('role').eq('app_id',a.id).eq('user_id',owner.id).single());
+  assert(ar.role==='admin','2つ目は管理者アカウントを指定してください');
+  report('独立した一般・管理者アカウントの認証','ok');
+  async function row(client,table,fields,suffix){
+   const data_key=token+'-'+suffix;
+   const r=check(await client.from(table).insert({...fields,category,data_key,data:{value:1}}).select('id').single());
+   clean.push(async()=>{check(await client.from(table).delete().eq('id',r.id));});
+   return r.id;
+  }
+  async function image(client,bucket,prefix,suffix){
+   const path=prefix+'/'+token+'-'+suffix+'.png';
+   check(await client.storage.from(bucket).upload(path,png(),{contentType:'image/png',cacheControl:'0'}));
+   clean.push(async()=>{check(await client.storage.from(bucket).remove([path]));});
+   return path;
+  }
+  const own=await row(admin,'user_data',{app_id:a.id,user_id:owner.id},'admin');
+  const other=await row(db,'user_data',{app_id:a.id,user_id:member.id},'member');
+  const common=await row(admin,'app_data',{app_id:a.id},'common');
+  const ownImage=await image(admin,'user-assets',owner.id+'/chroecho','admin');
+  const otherImage=await image(db,'user-assets',member.id+'/chroecho','member');
+  const commonImage=await image(admin,'app-assets','chroecho','common');
+  for(const [label,reader,writer,id,path] of [['一般→管理者',db,admin,own,ownImage],['管理者→一般',admin,db,other,otherImage]]){
+   await test(label+'：他人の個人データ閲覧拒否',async()=>{deniedDB(await reader.from('user_data').select('id').eq('id',id));assert(check(await writer.from('user_data').select('id').eq('id',id)).length===1,'元データなし');});
+   await test(label+'：他人の個人データ更新・削除拒否',async()=>{deniedDB(await reader.from('user_data').update({data:{value:9}}).eq('id',id).select('id'));deniedDB(await reader.from('user_data').delete().eq('id',id).select('id'));assert(check(await writer.from('user_data').select('data').eq('id',id).single()).data.value===1,'元データが変更されました');});
+   await test(label+'：他人の個人画像取得・削除拒否',async()=>{await fileDenied(reader,'user-assets',path);const r=await reader.storage.from('user-assets').remove([path]);if(r.error)denyStorage(r);else assert(!r.data.some(o=>o.name===path),'他人の画像を削除できました');await fileExists(writer,'user-assets',path);});
+   await test(label+'：他人の個人フォルダへの保存拒否',async()=>{const p=path.replace('.png','-denied.png');const r=await reader.storage.from('user-assets').upload(p,png(),{contentType:'image/png'});if(!r.error)clean.push(async()=>{check(await writer.storage.from('user-assets').remove([p]));});denyStorage(r);});
+  }
+  await test('一般：管理者の共通データ・画像を閲覧',async()=>{assert(check(await db.from('app_data').select('data').eq('id',common).single()).data.value===1,'共通データ不一致');await fileExists(db,'app-assets',commonImage);});
+  await test('一般：共通データの更新・削除拒否',async()=>{deniedDB(await db.from('app_data').update({data:{value:9}}).eq('id',common).select('id'));deniedDB(await db.from('app_data').delete().eq('id',common).select('id'));assert(check(await admin.from('app_data').select('data').eq('id',common).single()).data.value===1,'共通データが変更されました');});
+  await test('一般：共通データの新規登録拒否',async()=>{const k=token+'-denied';const r=await db.from('app_data').insert({app_id:a.id,category,data_key:k,data:{value:9}});if(!r.error)clean.push(async()=>{check(await admin.from('app_data').delete().eq('app_id',a.id).eq('category',category).eq('data_key',k));});deniedInsert(r);});
+  await test('一般：共通画像の新規保存・削除拒否',async()=>{const p='chroecho/'+token+'-denied.png';const r=await db.storage.from('app-assets').upload(p,png(),{contentType:'image/png'});if(!r.error)clean.push(async()=>{check(await admin.storage.from('app-assets').remove([p]));});denyStorage(r);const del=await db.storage.from('app-assets').remove([commonImage]);if(del.error)denyStorage(del);else assert(!del.data.some(o=>o.name===commonImage),'共通画像を削除できました');await fileExists(admin,'app-assets',commonImage);});
+  await test('一般：自分の権限変更拒否',async()=>{deniedDB(await db.from('app_members').update({role:'member'}).eq('app_id',a.id).eq('user_id',member.id).select('role'));});
+  report('全アプリ共通データ・画像の実データを使った編集制限','skip','別途管理画面で検証');
+ }finally{
+  $('adminpassword').value='';
+  let failures=0;
+  for(const fn of clean.reverse()){try{await fn();}catch(e){failures++;report('後片付け','bad',message(e));}}
+  if(clean.length&&!failures)report('テストデータの削除処理','ok');
+  try{await admin.auth.signOut({scope:'local'});}catch{}
+  $('results').scrollIntoView({block:'start',behavior:'smooth'});
+ }
 });
 sync();
 </script></body></html>
