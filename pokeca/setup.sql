@@ -72,6 +72,7 @@ begin
         select x->>'id' id from jsonb_each(q->'zones') e cross join lateral jsonb_array_elements(e.value) x
       ) s;
       select jsonb_agg(x->>'id' order by x->>'id') into b from jsonb_array_elements(q->'cards') x;
+      if exists(select 1 from jsonb_each(q->'zones') e cross join lateral jsonb_array_elements(e.value) x where not exists(select 1 from jsonb_array_elements(q->'cards') y where y->>'id'=x->>'id' and y->>'img'=x->>'img')) then raise exception 'Card image reference mismatch';end if;
       if a is distinct from b or jsonb_array_length(b)<>60 then raise exception 'Card inventory mismatch';end if;
       g:=jsonb_set(g,array['players',(i-1)::text],q);
       g:=jsonb_set(g,'{log}',coalesce(g->'log','[]'::jsonb)||jsonb_build_array(r.names[i]||'：'||left(coalesce(p_data->>'log','盤面操作'),120)));
@@ -97,7 +98,7 @@ begin
       v:='{}'::jsonb;
       for z in select jsonb_object_keys(q->'zones') loop
         if z in ('deck','hand','prize','temp') then
-          select coalesce(jsonb_agg(jsonb_build_object('hidden',true)),'[]'::jsonb) into a from jsonb_array_elements(q->'zones'->z);
+          select coalesce(jsonb_agg(case when coalesce((x->>'reveal')::boolean,false) then x else jsonb_build_object('hidden',true) end),'[]'::jsonb) into a from jsonb_array_elements(q->'zones'->z) x;
           v:=jsonb_set(v,array[z],a,true);
         else
           v:=jsonb_set(v,array[z],coalesce(q->'zones'->z,'[]'::jsonb),true);
